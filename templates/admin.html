@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>videohubdbbot Admin Panel</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface2: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-dark: #0284c7;
+      --danger: #ef4444;
+      --success: #22c55e;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .login-box {
+      max-width: 360px;
+      margin: 120px auto;
+      background: var(--surface);
+      padding: 28px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+    }
+    .login-box h2 { margin-bottom: 16px; font-size: 1.25rem; }
+    .container { max-width: 1100px; margin: 0 auto; padding: 20px; }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 20px; flex-wrap: wrap; gap: 12px;
+    }
+    header h1 { font-size: 1.4rem; color: var(--accent); }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
+    .tab-btn {
+      background: var(--surface); color: var(--muted); border: 1px solid var(--border);
+      padding: 8px 16px; border-radius: 8px; cursor: pointer; font-weight: 500;
+    }
+    .tab-btn.active { background: var(--accent-dark); color: #fff; border-color: var(--accent); }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 20px; margin-bottom: 16px;
+    }
+    .grid-stats {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;
+    }
+    .stat-box { background: var(--bg); border: 1px solid var(--border); padding: 16px; border-radius: 10px; }
+    .stat-label { color: var(--muted); font-size: 0.85rem; }
+    .stat-val { font-size: 1.7rem; font-weight: 700; margin-top: 6px; color: var(--accent); }
+    label { display: block; font-size: 0.88rem; color: var(--muted); margin: 12px 0 4px; }
+    input, textarea, select {
+      width: 100%; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 0.92rem;
+    }
+    textarea { min-height: 90px; resize: vertical; font-family: monospace; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+    @media (max-width: 640px) { .row-2, .row-3 { grid-template-columns: 1fr; } }
+    button {
+      background: var(--accent-dark); color: #fff; border: none;
+      padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600;
+    }
+    button:hover { background: var(--accent); color: #0f172a; }
+    .btn-danger { background: var(--danger); }
+    .btn-danger:hover { background: #dc2626; color: #fff; }
+    .btn-secondary { background: var(--surface2); }
+    .btn-sm { padding: 5px 10px; font-size: 0.8rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .badge { padding: 2px 8px; border-radius: 99px; font-size: 0.75rem; font-weight: 600; display: inline-block; }
+    .badge-ok { background: #14532d; color: #86efac; }
+    .badge-off { background: #7f1d1d; color: #fca5a5; }
+    .badge-primary { background: #0c4a6e; color: #7dd3fc; }
+    .badge-success { background: #14532d; color: #86efac; }
+    .badge-danger { background: #7f1d1d; color: #fca5a5; }
+    .hidden { display: none; }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; background: var(--success);
+      color: #052e16; padding: 10px 18px; border-radius: 8px; font-weight: 600;
+    }
+    .code-line {
+      background: var(--bg); padding: 10px; border-radius: 8px;
+      font-family: monospace; word-break: break-all; margin-top: 8px; font-size: 0.85rem;
+    }
+    .hint { color: var(--muted); font-size: 0.82rem; margin-top: 4px; }
+    .check-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+    .check-row input { width: auto; }
+  </style>
+</head>
+<body>
+  <div id="loginView" class="login-box hidden">
+    <h2>Admin Login</h2>
+    <label>Admin Password</label>
+    <input type="password" id="loginPwd" placeholder="Enter ADMIN_PASSWORD" />
+    <br /><br />
+    <button onclick="doLogin()" style="width:100%;">Sign In</button>
+    <p id="loginErr" style="color:#fca5a5; margin-top:10px; font-size:0.85rem;"></p>
+  </div>
+
+  <div id="appView" class="container hidden">
+    <header>
+      <h1>videohubdbbot Admin</h1>
+      <div style="display:flex; gap:8px;">
+        <button class="btn-secondary" onclick="runCronNow()">Run Cron Now</button>
+        <button class="btn-danger" onclick="logout()">Logout</button>
+      </div>
+    </header>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="showTab('dashboard', this)">Dashboard</button>
+      <button class="tab-btn" onclick="showTab('settings', this)">Settings</button>
+      <button class="tab-btn" onclick="showTab('tasks', this)">Tasks</button>
+      <button class="tab-btn" onclick="showTab('users', this)">Users</button>
+      <button class="tab-btn" onclick="showTab('videochat', this)">Video Queue</button>
+    </div>
+
+    <!-- Dashboard -->
+    <div id="tab-dashboard">
+      <div class="card">
+        <div class="grid-stats" id="statsGrid"></div>
+      </div>
+      <div class="card">
+        <h3>Cron Endpoint</h3>
+        <div class="code-line" id="cronUrlBox">Loading...</div>
+        <p class="hint" style="margin-top:8px;">
+          Hit this URL every 1–5 minutes via cron-job.org or your host scheduler.
+          All expired videos are deleted from Telegram and removed from <code>videochat</code>,
+          while each user gets at most <b>1</b> after-delete notification per cooldown window (default 60 min).
+        </p>
+      </div>
+    </div>
+
+    <!-- Settings -->
+    <div id="tab-settings" class="hidden">
+      <div class="card">
+        <h3>Bot Messages & Delivery Settings</h3>
+        <label>Normal /start Message (HTML supported)</label>
+        <textarea id="s_start_msg"></textarea>
+
+        <label>Normal /start Buttons (JSON array)</label>
+        <textarea id="s_start_buttons"></textarea>
+        <p class="hint">
+          Example: <code>[{"text":"Join Channel","url":"https://t.me/channel","row":0,"style":"primary"}]</code>
+          — Colors (<code>style</code>): <code>primary</code> (blue), <code>success</code> (green), <code>danger</code> (red), or omit for default.
+        </p>
+
+        <label>After-Delete Message (HTML supported)</label>
+        <textarea id="s_delete_msg"></textarea>
+
+        <label>After-Delete Buttons (JSON array, supports <code>style</code>)</label>
+        <textarea id="s_delete_buttons"></textarea>
+
+        <div class="row-3">
+          <div>
+            <label>Auto-Delete Delay (minutes)</label>
+            <input type="number" id="s_auto_delete_minutes" min="1" value="30" />
+          </div>
+          <div>
+            <label>Notification Cooldown (minutes)</label>
+            <input type="number" id="s_delete_alert_cooldown_minutes" min="0" value="60" />
+            <p class="hint">60 = max 1 alert/user/hour. 0 = every deletion.</p>
+          </div>
+          <div>
+            <label>Verify Button Color</label>
+            <select id="s_verify_button_style">
+              <option value="success">Green (success)</option>
+              <option value="primary">Blue (primary)</option>
+              <option value="danger">Red (danger)</option>
+              <option value="">Default</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div>
+            <label>Send Mode</label>
+            <select id="s_send_mode">
+              <option value="copy">copy_message (attaches title_custom caption)</option>
+              <option value="forward">forward_message (separate caption text)</option>
+            </select>
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <div style="margin-bottom:6px;">
+              <div class="check-row">
+                <input type="checkbox" id="s_protect_content" />
+                <label style="margin:0;">Protect content (disable forwarding/saving)</label>
+              </div>
+              <div class="check-row">
+                <input type="checkbox" id="s_notify_admin_new_user" />
+                <label style="margin:0;">Notify admins when a new user starts the bot</label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <br />
+        <button onclick="saveSettings()">Save Settings</button>
+      </div>
+    </div>
+
+    <!-- Tasks -->
+    <div id="tab-tasks" class="hidden">
+      <div class="card">
+        <h3 id="taskFormTitle">Add Task</h3>
+        <input type="hidden" id="t_id" />
+        <div class="row-3">
+          <div>
+            <label>Task Name</label>
+            <input type="text" id="t_name" placeholder="Main Channel" />
+          </div>
+          <div>
+            <label>Type</label>
+            <select id="t_type">
+              <option value="channel">channel</option>
+              <option value="group">group</option>
+              <option value="custom">custom</option>
+            </select>
+          </div>
+          <div>
+            <label>Button Color</label>
+            <select id="t_button_style">
+              <option value="">Default</option>
+              <option value="primary">Blue (primary)</option>
+              <option value="success">Green (success)</option>
+              <option value="danger">Red (danger)</option>
+            </select>
+          </div>
+        </div>
+        <div class="row-2">
+          <div>
+            <label>URL</label>
+            <input type="text" id="t_url" placeholder="https://t.me/yourchannel" />
+          </div>
+          <div>
+            <label>Chat ID (for channel/group verify, e.g. -1001234567890 or @username)</label>
+            <input type="text" id="t_chat_id" placeholder="-1001234567890" />
+          </div>
+        </div>
+        <div class="check-row">
+          <input type="checkbox" id="t_is_active" checked />
+          <label style="margin:0;">Active</label>
+        </div>
+        <br />
+        <button onclick="saveTask()">Save Task</button>
+        <button class="btn-secondary hidden" id="t_cancel" onclick="resetTaskForm()">Cancel</button>
+      </div>
+
+      <div class="card">
+        <h3>Existing Tasks</h3>
+        <table>
+          <thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Color</th><th>Chat ID</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody id="tasksTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Users -->
+    <div id="tab-users" class="hidden">
+      <div class="card">
+        <div style="display:flex; gap:8px; margin-bottom:10px;">
+          <input type="text" id="u_search" placeholder="Search by UID or @username..." style="max-width:260px;" />
+          <button onclick="loadUsers()">Search</button>
+        </div>
+        <table>
+          <thead><tr><th>ID</th><th>UID</th><th>Username</th><th>Name</th><th>Joined</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody id="usersTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Video Queue -->
+    <div id="tab-videochat" class="hidden">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h3>Pending Videos in <code>videochat</code></h3>
+          <button class="btn-secondary btn-sm" onclick="loadVideochat()">Refresh</button>
+        </div>
+        <table>
+          <thead><tr><th>ID</th><th>User ID</th><th>Chat ID</th><th>Msg ID</th><th>Unique ID</th><th>Sent At (UTC)</th></tr></thead>
+          <tbody id="videochatTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const TOKEN_KEY = "vh_admin_pwd";
+    let pwd = localStorage.getItem(TOKEN_KEY) || "";
+
+    function toast(msg, isErr = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.background = isErr ? "#ef4444" : "#22c55e";
+      el.style.color = isErr ? "#fff" : "#052e16";
+      el.classList.remove("hidden");
+      setTimeout(() => el.classList.add("hidden"), 2500);
+    }
+
+    async function api(path, opts = {}) {
+      opts.headers = Object.assign({
+        "Content-Type": "application/json",
+        "X-Admin-Password": pwd,
+      }, opts.headers || {});
+      const res = await fetch(path, opts);
+      if (res.status === 401) {
+        showLogin("Invalid password.");
+        throw new Error("Unauthorized");
+      }
+      return res.json();
+    }
+
+    function showLogin(err = "") {
+      document.getElementById("appView").classList.add("hidden");
+      document.getElementById("loginView").classList.remove("hidden");
+      document.getElementById("loginErr").textContent = err;
+    }
+
+    async function doLogin() {
+      pwd = document.getElementById("loginPwd").value.trim();
+      localStorage.setItem(TOKEN_KEY, pwd);
+      await boot();
+    }
+
+    function logout() {
+      localStorage.removeItem(TOKEN_KEY);
+      pwd = "";
+      showLogin();
+    }
+
+    function showTab(name, btn) {
+      ["dashboard", "settings", "tasks", "users", "videochat"].forEach(t => {
+        document.getElementById("tab-" + t).classList.toggle("hidden", t !== name);
+      });
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      if (name === "dashboard") loadStats();
+      if (name === "settings") loadSettings();
+      if (name === "tasks") loadTasks();
+      if (name === "users") loadUsers();
+      if (name === "videochat") loadVideochat();
+    }
+
+    async function loadStats() {
+      const data = await api("/api/admin/stats");
+      const s = data.stats;
+      document.getElementById("cronUrlBox").textContent = data.cron_url;
+      document.getElementById("statsGrid").innerHTML = `
+        <div class="stat-box"><div class="stat-label">Total Users</div><div class="stat-val">${s.total_users}</div></div>
+        <div class="stat-box"><div class="stat-label">Blocked Users</div><div class="stat-val">${s.blocked_users}</div></div>
+        <div class="stat-box"><div class="stat-label">Pending videochat</div><div class="stat-val">${s.pending_videos}</div></div>
+        <div class="stat-box"><div class="stat-label">Active Tasks</div><div class="stat-val">${s.active_tasks}</div></div>
+        <div class="stat-box"><div class="stat-label">videosdb Count</div><div class="stat-val">${s.total_videos}</div></div>
+      `;
+    }
+
+    async function loadSettings() {
+      const { settings: s } = await api("/api/admin/settings");
+      document.getElementById("s_start_msg").value = s.start_msg || "";
+      document.getElementById("s_start_buttons").value = JSON.stringify(s.start_buttons || [], null, 2);
+      document.getElementById("s_delete_msg").value = s.delete_msg || "";
+      document.getElementById("s_delete_buttons").value = JSON.stringify(s.delete_buttons || [], null, 2);
+      document.getElementById("s_auto_delete_minutes").value = s.auto_delete_minutes ?? 30;
+      document.getElementById("s_delete_alert_cooldown_minutes").value = s.delete_alert_cooldown_minutes ?? 60;
+      document.getElementById("s_verify_button_style").value = s.verify_button_style ?? "success";
+      document.getElementById("s_send_mode").value = s.send_mode || "copy";
+      document.getElementById("s_protect_content").checked = !!s.protect_content;
+      document.getElementById("s_notify_admin_new_user").checked = s.notify_admin_new_user !== false;
+    }
+
+    async function saveSettings() {
+      let startBtns = [], delBtns = [];
+      try {
+        startBtns = JSON.parse(document.getElementById("s_start_buttons").value || "[]");
+        delBtns = JSON.parse(document.getElementById("s_delete_buttons").value || "[]");
+      } catch (e) {
+        toast("Invalid buttons JSON!", true);
+        return;
+      }
+      await api("/api/admin/settings", {
+        method: "POST",
+        body: JSON.stringify({
+          start_msg: document.getElementById("s_start_msg").value,
+          start_buttons: startBtns,
+          delete_msg: document.getElementById("s_delete_msg").value,
+          delete_buttons: delBtns,
+          auto_delete_minutes: Number(document.getElementById("s_auto_delete_minutes").value || 30),
+          delete_alert_cooldown_minutes: Number(document.getElementById("s_delete_alert_cooldown_minutes").value ?? 60),
+          verify_button_style: document.getElementById("s_verify_button_style").value,
+          send_mode: document.getElementById("s_send_mode").value,
+          protect_content: document.getElementById("s_protect_content").checked,
+          notify_admin_new_user: document.getElementById("s_notify_admin_new_user").checked,
+        }),
+      });
+      toast("Settings saved");
+    }
+
+    function styleBadge(style) {
+      if (!style) return `<span class="badge" style="background:var(--surface2);color:var(--muted);">default</span>`;
+      return `<span class="badge badge-${style}">${style}</span>`;
+    }
+
+    let cachedTasks = [];
+    async function loadTasks() {
+      const { tasks } = await api("/api/admin/tasks");
+      cachedTasks = tasks;
+      document.getElementById("tasksTable").innerHTML = tasks.map(t => `
+        <tr>
+          <td>${t.id}</td>
+          <td><a href="${t.url}" target="_blank" style="color:var(--accent);">${t.name}</a></td>
+          <td>${t.type}</td>
+          <td>${styleBadge(t.button_style)}</td>
+          <td>${t.chat_id || "-"}</td>
+          <td><span class="badge ${t.is_active ? 'badge-ok' : 'badge-off'}">${t.is_active ? 'Active' : 'Off'}</span></td>
+          <td>
+            <button class="btn-secondary btn-sm" onclick="editTask(${t.id})">Edit</button>
+            <button class="btn-danger btn-sm" onclick="deleteTask(${t.id})">Delete</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    function editTask(id) {
+      const t = cachedTasks.find(x => x.id === id);
+      if (!t) return;
+      document.getElementById("taskFormTitle").textContent = "Edit Task #" + id;
+      document.getElementById("t_id").value = t.id;
+      document.getElementById("t_name").value = t.name;
+      document.getElementById("t_type").value = t.type;
+      document.getElementById("t_button_style").value = t.button_style || "";
+      document.getElementById("t_url").value = t.url;
+      document.getElementById("t_chat_id").value = t.chat_id || "";
+      document.getElementById("t_is_active").checked = !!t.is_active;
+      document.getElementById("t_cancel").classList.remove("hidden");
+    }
+
+    function resetTaskForm() {
+      document.getElementById("taskFormTitle").textContent = "Add Task";
+      document.getElementById("t_id").value = "";
+      document.getElementById("t_name").value = "";
+      document.getElementById("t_type").value = "channel";
+      document.getElementById("t_button_style").value = "";
+      document.getElementById("t_url").value = "";
+      document.getElementById("t_chat_id").value = "";
+      document.getElementById("t_is_active").checked = true;
+      document.getElementById("t_cancel").classList.add("hidden");
+    }
+
+    async function saveTask() {
+      const id = document.getElementById("t_id").value;
+      const body = JSON.stringify({
+        name: document.getElementById("t_name").value,
+        type: document.getElementById("t_type").value,
+        button_style: document.getElementById("t_button_style").value,
+        url: document.getElementById("t_url").value,
+        chat_id: document.getElementById("t_chat_id").value,
+        is_active: document.getElementById("t_is_active").checked,
+      });
+      if (id) {
+        await api("/api/admin/tasks/" + id, { method: "PUT", body });
+        toast("Task updated");
+      } else {
+        await api("/api/admin/tasks", { method: "POST", body });
+        toast("Task created");
+      }
+      resetTaskForm();
+      loadTasks();
+    }
+
+    async function deleteTask(id) {
+      if (!confirm("Delete task #" + id + "?")) return;
+      await api("/api/admin/tasks/" + id, { method: "DELETE" });
+      toast("Task deleted");
+      loadTasks();
+    }
+
+    async function loadUsers() {
+      const q = document.getElementById("u_search").value.trim();
+      const { users } = await api("/api/admin/users?search=" + encodeURIComponent(q));
+      document.getElementById("usersTable").innerHTML = users.map(u => `
+        <tr>
+          <td>${u.id}</td>
+          <td>${u.uid}</td>
+          <td>${u.username ? `<a href="https://t.me/${u.username}" target="_blank" style="color:var(--accent);">@${u.username}</a>` : "-"}</td>
+          <td>${u.full_name || "-"}</td>
+          <td>${(u.timestamp || "").slice(0, 19).replace("T", " ")}</td>
+          <td><span class="badge ${u.is_blocked ? 'badge-off' : 'badge-ok'}">${u.is_blocked ? 'Blocked' : 'Active'}</span></td>
+          <td>
+            <button class="btn-sm ${u.is_blocked ? 'btn-secondary' : 'btn-danger'}"
+              onclick="toggleBlock(${u.uid}, ${!u.is_blocked})">
+              ${u.is_blocked ? 'Unblock' : 'Block'}
+            </button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    async function toggleBlock(uid, blocked) {
+      await api(`/api/admin/users/${uid}/block`, {
+        method: "POST",
+        body: JSON.stringify({ is_blocked: blocked }),
+      });
+      toast(blocked ? "User blocked" : "User unblocked");
+      loadUsers();
+    }
+
+    async function loadVideochat() {
+      const { videochat } = await api("/api/admin/videochat");
+      document.getElementById("videochatTable").innerHTML = videochat.map(v => `
+        <tr>
+          <td>${v.id}</td>
+          <td>${v.user_id}</td>
+          <td>${v.chat_id}</td>
+          <td>${v.message_id}</td>
+          <td>${v.unique_id}</td>
+          <td>${(v.timestamp || "").slice(0, 19).replace("T", " ")}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function runCronNow() {
+      const res = await api("/api/admin/cron/run", { method: "POST" });
+      toast(`Cron done: ${res.deleted} deleted, ${res.notifications_sent} alerted`);
+      loadStats();
+      if (!document.getElementById("tab-videochat").classList.contains("hidden")) {
+        loadVideochat();
+      }
+    }
+
+    async function boot() {
+      if (!pwd) {
+        showLogin();
+        return;
+      }
+      try {
+        await loadStats();
+        document.getElementById("loginView").classList.add("hidden");
+        document.getElementById("appView").classList.remove("hidden");
+      } catch (e) {}
+    }
+    boot();
+  </script>
+</body>
+</html>

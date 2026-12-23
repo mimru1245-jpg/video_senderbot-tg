@@ -6,7 +6,7 @@
 <title>videohubdbbot Admin Panel</title>
 <style>
   :root{
-    --bg:#0f172a; --surface:rgba(30,41,59,.82); --surface-solid:#1e293b;
+    --bg:#0f172a; --surface:#1e293b; --surface-solid:#1e293b;
     --surface2:#334155; --text:#f8fafc; --muted:#94a3b8;
     --accent:#38bdf8; --accent2:#818cf8; --accent-dark:#0284c7;
     --danger:#ef4444; --success:#22c55e; --warning:#f59e0b;
@@ -19,24 +19,7 @@
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
     background:var(--bg);color:var(--text);min-height:100vh;overflow-x:hidden;
   }
-  /* Animated background */
-  body::before{
-    content:"";position:fixed;inset:-40%;z-index:-2;pointer-events:none;
-    background:
-      radial-gradient(circle at 20% 20%,rgba(56,189,248,.28),transparent 34%),
-      radial-gradient(circle at 82% 12%,rgba(129,140,248,.26),transparent 32%),
-      radial-gradient(circle at 65% 88%,rgba(34,197,94,.16),transparent 34%),
-      linear-gradient(135deg,#0f172a,#111c33 48%,#0b1224);
-    animation:bgFloat 16s ease-in-out infinite alternate;
-  }
-  body::after{
-    content:"";position:fixed;width:420px;height:420px;border-radius:50%;
-    right:-160px;top:-160px;z-index:-1;pointer-events:none;
-    background:radial-gradient(circle,rgba(56,189,248,.32),transparent 68%);
-    filter:blur(8px);animation:orbFloat 9s ease-in-out infinite alternate;
-  }
-  @keyframes bgFloat{from{transform:translate3d(-2%,-1%,0) scale(1)}to{transform:translate3d(2%,2%,0) scale(1.06)}}
-  @keyframes orbFloat{from{transform:translateY(0)}to{transform:translateY(90px)}}
+  /* Plain solid background: no animated layers, no blur (light on PC) */
   @keyframes fadeUp{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
   @keyframes popIn{from{opacity:0;transform:scale(.96) translateY(10px)}to{opacity:1;transform:scale(1) translateY(0)}}
   @keyframes shake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(4px)}30%,50%,70%{transform:translateX(-7px)}40%,60%{transform:translateX(7px)}}
@@ -54,7 +37,7 @@
   .login-box{
     max-width:380px;margin:11vh auto;padding:32px;border-radius:20px;
     background:var(--surface);border:1px solid var(--border);
-    box-shadow:var(--shadow);backdrop-filter:blur(16px);
+    box-shadow:var(--shadow);
     animation:popIn .55s cubic-bezier(.2,.9,.25,1.2) both;
   }
   .login-box.shake{animation:shake .5s ease}
@@ -82,8 +65,8 @@
   .header-actions{display:flex;gap:8px;flex-wrap:wrap}
   .tabs{
     display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px;padding:6px;
-    background:rgba(15,23,42,.55);border:1px solid var(--border);
-    border-radius:16px;backdrop-filter:blur(12px);animation:fadeUp .55s .05s ease both;
+    background:#16233a;border:1px solid var(--border);
+    border-radius:16px;animation:fadeUp .55s .05s ease both;
   }
   .tab-btn{
     background:transparent;color:var(--muted);border:1px solid transparent;
@@ -100,14 +83,14 @@
   .card{
     background:var(--surface);border:1px solid var(--border);
     border-radius:var(--radius);padding:20px;margin-bottom:16px;
-    box-shadow:var(--shadow);backdrop-filter:blur(14px);
+    box-shadow:var(--shadow);
     animation:fadeUp .5s ease both;transition:transform .25s ease,border-color .25s ease;
   }
   .card:hover{border-color:rgba(56,189,248,.42)}
   .card h3{margin-bottom:6px}
   .grid-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px}
   .stat-box{
-    background:linear-gradient(160deg,rgba(15,23,42,.92),rgba(30,41,59,.72));
+    background:#141f36;
     border:1px solid var(--border);padding:17px;border-radius:13px;
     animation:popIn .55s ease both;transition:transform .25s ease,box-shadow .25s ease;
   }

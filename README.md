@@ -42,7 +42,27 @@ python bot.py
 - `BASE_URL` must be your public HTTPS URL (Render etc.) for the webhook.
 - Auto-delete: call `GET /api/cron?key=YOUR_CRON_SECRET` every 1 minute
   from cron-job.org or similar.
-- Admin panel: `BASE_URL/admin` with `ADMIN_PASSWORD`. Animated dashboard,
+- Admin panel: `BASE_URL/admin` with `ADMIN_PASSWORD`. Light dashboard (plain solid background, no animation/blur),
   Albums tab with Album Checker (1 ID → full album) + saved albums list,
   settings with album auto-check toggle and live button preview,
   tasks, users, and video queue with auto-refresh.
+
+## Admin broadcast
+
+Admin IDs come from `ADMIN_IDS` in `.env` (comma separated). In private
+chat with the bot, an admin can broadcast to **all users in the DB**:
+
+- `/broadcast` → then send or forward anything: text, photo, video,
+  audio, file, album, or a channel post. Album is collected for ~3
+  seconds, then sent as one album.
+- `/broadcast your text` → sends that text.
+- Reply to any message with `/broadcast` → sends that message.
+- `/brodcast` also works. `/cancel` stops waiting, or stops a running
+  broadcast.
+
+The message is copied to every user (inline buttons kept). Progress is
+shown live: sent / deleted / failed. A user who blocked the bot or
+deleted their account is **deleted from the DB** (user record + pending
+auto-delete records), so the user list cleans itself every broadcast.
+Protected-content posts cannot be copied by Telegram, so those count as
+failed and nobody is deleted for them.

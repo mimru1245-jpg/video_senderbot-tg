@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -553,8 +554,351 @@ async def cmd_admin(message: Message) -> None:
     if not message.from_user or message.from_user.id not in ADMIN_IDS:
         return
     await message.answer(
-        f"<b>Admin Panel</b>\n{BASE_URL}/admin",
+        f"<b>Admin Panel</b>\n{BASE_URL}/admin\n\n"
+        "Broadcast: send /broadcast, then send or forward any message.",
         disable_web_page_preview=True,
+    )
+
+
+# ---------- Admin broadcast ----------
+# Admin only, private chat only. Three ways to use it:
+#   /broadcast            -> then send/forward anything (text, photo,
+#                            video, audio, file, album, channel post)
+#   /broadcast your text  -> sends that text
+#   reply to a message with /broadcast -> sends that message
+# The message is copied to every user in the DB (buttons kept).
+# Anyone who blocked the bot (or deleted their account) is deleted
+# from the DB. /cancel stops waiting, or stops a running broadcast.
+
+_broadcast_waiting: Dict[int, Dict[str, Any]] = {}
+_broadcast_running = False
+_broadcast_cancel = False
+
+_UNREACHABLE_PHRASES = (
+    "bot was blocked",
+    "blocked by the user",
+    "user is deactivated",
+    "chat not found",
+    "can't initiate conversation",
+    "cannot initiate conversation",
+    "peer_id_invalid",
+    "user_id_invalid",
+)
+
+
+def _is_private(message: Message) -> bool:
+    chat_type = getattr(message.chat.type, "value", message.chat.type)
+    return str(chat_type) == "private"
+
+
+def _is_admin(message: Message) -> bool:
+    return bool(message.from_user and message.from_user.id in ADMIN_IDS)
+
+
+def _is_unreachable(error: Exception) -> bool:
+    text = str(error).lower()
+    return any(phrase in text for phrase in _UNREACHABLE_PHRASES)
+
+
+async def _send_broadcast_one(uid: int, source: Dict[str, Any]) -> None:
+    if source["kind"] == "text":
+        try:
+            await bot.send_message(chat_id=uid, text=source["text"])
+        except TelegramBadRequest as e:
+            # Admin text with a stray "<" etc: resend as plain text
+            # instead of failing for every user.
+            if "parse" in str(e).lower() or "entit" in str(e).lower():
+                await bot.send_message(
+                    chat_id=uid, text=source["text"], parse_mode=None
+                )
+            else:
+                raise
+        return
+    message_ids = source["message_ids"]
+    if len(message_ids) == 1:
+        await bot.copy_message(
+            chat_id=uid,
+            from_chat_id=source["from_chat_id"],
+            message_id=message_ids[0],
+            reply_markup=source.get("reply_markup"),
+        )
+    else:
+        await bot.copy_messages(
+            chat_id=uid,
+            from_chat_id=source["from_chat_id"],
+            message_ids=message_ids,
+        )
+
+
+async def _edit_broadcast_status(
+    chat_id: int, message_id: int, text: str
+) -> None:
+    try:
+        await bot.edit_message_text(
+            chat_id=chat_id, message_id=message_id, text=text
+        )
+    except Exception:
+        pass  # status edit is cosmetic; never break the broadcast
+
+
+async def _run_broadcast(
+    admin_id: int,
+    status_chat_id: int,
+    status_message_id: int,
+    source: Dict[str, Any],
+) -> None:
+    global _broadcast_running, _broadcast_cancel
+    sent = deleted = failed = done = 0
+    total = 0
+    stopped = False
+    try:
+        user_ids = await db.list_all_user_ids()
+        total = len(user_ids)
+        if total == 0:
+            await _edit_broadcast_status(
+                status_chat_id,
+                status_message_id,
+                "📢 Broadcast: no users in DB.",
+            )
+            return
+        # Stay under Telegram's bulk limit (~30 msg/sec).
+        per_user_delay = 0.05
+        if source["kind"] == "copy" and len(source["message_ids"]) > 1:
+            per_user_delay = max(0.05, 0.04 * len(source["message_ids"]))
+        last_edit = time.monotonic()
+        for uid in user_ids:
+            if _broadcast_cancel:
+                stopped = True
+                break
+            retries = 0
+            while True:
+                try:
+                    await _send_broadcast_one(uid, source)
+                    sent += 1
+                    break
+                except TelegramRetryAfter as e:
+                    retries += 1
+                    if retries > 3:
+                        failed += 1
+                        break
+                    await asyncio.sleep(float(e.retry_after) + 1)
+                except (TelegramForbiddenError, TelegramBadRequest) as e:
+                    if _is_unreachable(e):
+                        # Blocked the bot / account gone: delete from DB.
+                        try:
+                            await db.delete_user(uid)
+                            deleted += 1
+                            logger.info(
+                                "Broadcast: deleted unreachable user %s (%s)",
+                                uid,
+                                e,
+                            )
+                        except Exception:
+                            logger.exception(
+                                "Broadcast: could not delete user %s", uid
+                            )
+                            failed += 1
+                    else:
+                        failed += 1
+                        logger.warning(
+                            "Broadcast to %s failed: %s", uid, e
+                        )
+                    break
+                except Exception as e:
+                    failed += 1
+                    logger.warning("Broadcast to %s failed: %s", uid, e)
+                    break
+            done += 1
+            if done % 20 == 0 or time.monotonic() - last_edit >= 4:
+                last_edit = time.monotonic()
+                await _edit_broadcast_status(
+                    status_chat_id,
+                    status_message_id,
+                    f"📢 Broadcasting... {done}/{total}\n"
+                    f"✅ Sent: {sent}\n"
+                    f"🗑 Deleted (blocked): {deleted}\n"
+                    f"❌ Failed: {failed}",
+                )
+            await asyncio.sleep(per_user_delay)
+        title = "⏹ Broadcast stopped" if stopped else "✅ Broadcast done"
+        await _edit_broadcast_status(
+            status_chat_id,
+            status_message_id,
+            f"{title}\n"
+            f"👥 Total users: {total}\n"
+            f"✅ Sent: {sent}\n"
+            f"🗑 Deleted (blocked/deactivated): {deleted}\n"
+            f"❌ Failed: {failed}",
+        )
+    except Exception as e:
+        logger.exception("Broadcast crashed")
+        await _edit_broadcast_status(
+            status_chat_id,
+            status_message_id,
+            f"❌ Broadcast error: {e}\n"
+            f"Sent: {sent}, Deleted: {deleted}, Failed: {failed}",
+        )
+    finally:
+        _broadcast_running = False
+        _broadcast_cancel = False
+
+
+async def _begin_broadcast(admin_id: int, source: Dict[str, Any]) -> bool:
+    """Start one broadcast in the background. False if one is running."""
+    global _broadcast_running, _broadcast_cancel
+    if _broadcast_running:
+        await bot.send_message(
+            chat_id=admin_id,
+            text="📢 A broadcast is already running. "
+            "Send /cancel to stop it, then try again.",
+        )
+        return False
+    _broadcast_running = True
+    _broadcast_cancel = False
+    try:
+        status = await bot.send_message(
+            chat_id=admin_id, text="📢 Broadcast started..."
+        )
+    except Exception:
+        _broadcast_running = False
+        raise
+    asyncio.create_task(
+        _run_broadcast(admin_id, status.chat.id, status.message_id, source)
+    )
+    return True
+
+
+def _copy_source(message: Message) -> Dict[str, Any]:
+    return {
+        "kind": "copy",
+        "from_chat_id": message.chat.id,
+        "message_ids": [message.message_id],
+        "reply_markup": message.reply_markup,
+    }
+
+
+@router.message(Command("broadcast", "brodcast"))
+async def cmd_broadcast(message: Message, command: CommandObject) -> None:
+    if not _is_admin(message):
+        return
+    if not _is_private(message):
+        await message.answer("Use /broadcast in private chat with the bot.")
+        return
+    admin_id = message.from_user.id
+    if _broadcast_running:
+        await message.answer(
+            "📢 A broadcast is already running. "
+            "Send /cancel to stop it, then try again."
+        )
+        return
+    _broadcast_waiting.pop(admin_id, None)
+    if message.reply_to_message:
+        await _begin_broadcast(admin_id, _copy_source(message.reply_to_message))
+        return
+    text = (command.args or "").strip()
+    if text:
+        await _begin_broadcast(admin_id, {"kind": "text", "text": text})
+        return
+    _broadcast_waiting[admin_id] = {
+        "mode": "waiting",
+        "expires": time.monotonic() + 300,
+    }
+    await message.answer(
+        "📢 <b>Broadcast mode ON</b>\n\n"
+        "Now send or forward anything: text, photo, video, audio, "
+        "file, album, or a channel post.\n"
+        "It will be sent to <b>all users</b>. Users who blocked "
+        "the bot will be deleted from DB.\n\n"
+        "Album takes ~3 seconds to start (collecting all items).\n"
+        "Send /cancel to stop."
+    )
+
+
+@router.message(Command("cancel"))
+async def cmd_cancel(message: Message) -> None:
+    global _broadcast_cancel
+    if not _is_admin(message) or not _is_private(message):
+        return
+    admin_id = message.from_user.id
+    state = _broadcast_waiting.pop(admin_id, None)
+    if state:
+        task = state.get("task")
+        if task and not task.done():
+            task.cancel()
+        await message.answer("Broadcast cancelled.")
+    elif _broadcast_running:
+        _broadcast_cancel = True
+        await message.answer("⏹ Stopping broadcast...")
+    else:
+        await message.answer("Nothing to cancel.")
+
+
+def _broadcast_input_filter(message: Message) -> bool:
+    if not _is_admin(message) or not _is_private(message):
+        return False
+    if message.text and message.text.startswith("/"):
+        return False  # commands are handled by their own handlers
+    state = _broadcast_waiting.get(message.from_user.id)
+    if not state:
+        return False
+    if state.get("mode") == "waiting" and time.monotonic() > state.get(
+        "expires", 0
+    ):
+        _broadcast_waiting.pop(message.from_user.id, None)
+        return False
+    return True
+
+
+async def _flush_broadcast_album(admin_id: int, group_id: str) -> None:
+    # Album items arrive as separate messages; wait until they stop
+    # coming, then broadcast the whole album together.
+    await asyncio.sleep(3)
+    state = _broadcast_waiting.get(admin_id)
+    if not state or state.get("mode") != "album":
+        return
+    if state.get("group") != group_id:
+        return
+    _broadcast_waiting.pop(admin_id, None)
+    messages = sorted(state["messages"], key=lambda m: m.message_id)
+    await _begin_broadcast(
+        admin_id,
+        {
+            "kind": "copy",
+            "from_chat_id": messages[0].chat.id,
+            "message_ids": [m.message_id for m in messages],
+            "reply_markup": None,
+        },
+    )
+
+
+@router.message(_broadcast_input_filter)
+async def broadcast_input(message: Message) -> None:
+    admin_id = message.from_user.id
+    state = _broadcast_waiting.get(admin_id)
+    if not state:
+        return
+    if state.get("mode") == "album":
+        if message.media_group_id != state.get("group"):
+            await message.answer("📦 Album collecting, wait a moment...")
+            return
+        state["messages"].append(message)
+    elif message.media_group_id:
+        state = {
+            "mode": "album",
+            "group": message.media_group_id,
+            "messages": [message],
+        }
+        _broadcast_waiting[admin_id] = state
+    else:
+        _broadcast_waiting.pop(admin_id, None)
+        await _begin_broadcast(admin_id, _copy_source(message))
+        return
+    # (Re)start the album collecting timer.
+    old_task = state.get("task")
+    if old_task and not old_task.done():
+        old_task.cancel()
+    state["task"] = asyncio.create_task(
+        _flush_broadcast_album(admin_id, state["group"])
     )
 
 

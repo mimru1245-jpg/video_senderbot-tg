@@ -192,6 +192,37 @@ class Database:
         )
         return res.matched_count > 0
 
+    async def list_all_user_ids(self) -> List[int]:
+        """Every user ID in the DB (broadcast recipients).
+
+        Blocked-marked users are included on purpose: the broadcast
+        tries them once, and anyone who really blocked the bot gets
+        deleted by delete_user() instead of staying in the DB forever.
+        """
+        ids: List[int] = []
+        seen = set()
+        cursor = self.users.find({}, {"uid": 1})
+        async for doc in cursor:
+            try:
+                uid = int(doc.get("uid"))
+            except (TypeError, ValueError):
+                continue
+            if uid > 0 and uid not in seen:
+                seen.add(uid)
+                ids.append(uid)
+        return ids
+
+    async def delete_user(self, uid: int) -> bool:
+        """Remove a user who blocked the bot / deleted their account.
+
+        Also drops their pending auto-delete (videochat) records, so
+        cron does not keep trying to delete messages in a chat the
+        bot can no longer reach.
+        """
+        res = await self.users.delete_one({"uid": int(uid)})
+        await self.videochat.delete_many({"user_id": int(uid)})
+        return res.deleted_count > 0
+
     async def can_send_delete_alert(self, uid: int, cooldown_minutes: int) -> bool:
         if cooldown_minutes <= 0:
             return True

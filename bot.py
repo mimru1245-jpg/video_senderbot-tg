@@ -1,13 +1,34 @@
+"""
+videohubdbbot - deep-link video/album delivery bot.
+
+Album support:
+- A videosdb record may select ONE message ID or MANY message IDs:
+    channel_video_msg_id: 501
+    channel_video_msg_ids: [501, 502, 503]
+    channel_video_msg_ids: "501,502,503"
+    channel_video_msg_ids: "501-503"
+- When only ONE ID is selected, the bot always checks whether that
+  message belongs to a Telegram media group (album):
+    1. Saved album map in MongoDB (filled automatically whenever an
+       album is posted in a channel where this bot is admin, and
+       cached after every successful album check).
+    2. Pyrogram/MTProto get_media_group, when API_ID + API_HASH are
+       set in .env. This finds albums posted before the bot existed.
+  If it is an album, the whole album is sent. If not, the single
+  message is sent as before.
+"""
+
 import asyncio
 import html
+import json
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from aiohttp import web
-from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ChatMemberStatus, ParseMode
@@ -17,12 +38,8 @@ from aiogram.exceptions import (
     TelegramRetryAfter,
 )
 from aiogram.filters import Command, CommandObject, CommandStart
-from aiogram.types import (
-    CallbackQuery,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    Message,
-)
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from dotenv import load_dotenv
 
 from db import Database, VALID_BUTTON_STYLES
@@ -38,30 +55,251 @@ logger = logging.getLogger("videohubdbbot")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 MONGODB_URI = os.getenv("MONGODB_URI", "").strip()
 MONGODB_DB = os.getenv("MONGODB_DB", "mo8022_bachelor2").strip()
-CRON_SECRET = os.getenv("CRON_SECRET", "change-me-secret").strip()
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123").strip()
+CRON_SECRET = os.getenv("CRON_SECRET", "").strip()
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "").strip()
 ADMIN_IDS = {
     int(x.strip())
     for x in os.getenv("ADMIN_IDS", "").split(",")
-    if x.strip().isdigit()
+    if x.strip().lstrip("-").isdigit()
 }
 PORT = int(os.getenv("PORT", "8080"))
-BASE_URL = (os.getenv("BASE_URL") or os.getenv("RENDER_EXTERNAL_URL") or f"http://localhost:{PORT}").rstrip("/")
+BASE_URL = (
+    os.getenv("BASE_URL") or os.getenv("RENDER_EXTERNAL_URL") or f"http://localhost:{PORT}"
+).rstrip("/")
 WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "/webhook").strip() or "/webhook"
 if not WEBHOOK_PATH.startswith("/"):
     WEBHOOK_PATH = "/" + WEBHOOK_PATH
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 
+# Optional, only for album auto-check of OLD albums (posted before this
+# bot was admin in the channel). Get them from https://my.telegram.org
+API_ID = os.getenv("API_ID", "").strip()
+API_HASH = os.getenv("API_HASH", "").strip()
+
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN is missing in .env")
 if not MONGODB_URI:
     raise RuntimeError("MONGODB_URI is missing in .env")
+if not ADMIN_PASSWORD:
+    logger.warning("ADMIN_PASSWORD is not set - admin panel API is disabled.")
+if not CRON_SECRET:
+    logger.warning("CRON_SECRET is not set - /api/cron is disabled.")
+if not WEBHOOK_SECRET:
+    logger.warning(
+        "WEBHOOK_SECRET is not set - anyone could POST fake updates. Set it in .env."
+    )
+if not (API_ID and API_HASH):
+    logger.info(
+        "API_ID/API_HASH not set - album check uses the saved album map only. "
+        "New albums posted while the bot is channel admin are saved automatically."
+    )
 
 db = Database(MONGODB_URI, MONGODB_DB)
 bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 router = Router()
 dp.include_router(router)
+
+
+# ---------- Message ID selection (one ID or many IDs) ----------
+
+def parse_message_ids(raw: Any) -> List[int]:
+    """Accept one ID or many IDs, in any common format.
+
+    501                      -> [501]
+    [501, 502, 503]          -> [501, 502, 503]
+    "501,502,503"            -> [501, 502, 503]
+    "501 502 503"            -> [501, 502, 503]
+    "501-503"                -> [501, 502, 503]
+    "[501, 502]"             -> [501, 502]
+    Result is deduplicated and sorted (copyMessages needs increasing IDs).
+    """
+    ids: List[int] = []
+    if raw is None:
+        return ids
+    if isinstance(raw, bool):
+        return ids
+    if isinstance(raw, (int, float)):
+        ids = [int(raw)]
+    elif isinstance(raw, (list, tuple, set)):
+        for item in raw:
+            ids.extend(parse_message_ids(item))
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return ids
+        if text.startswith("["):
+            try:
+                return parse_message_ids(json.loads(text))
+            except Exception:
+                pass
+        for part in re.split(r"[,\s;]+", text):
+            part = part.strip()
+            if not part:
+                continue
+            range_match = re.fullmatch(r"(\d+)\s*[-:]\s*(\d+)", part)
+            if range_match:
+                start, end = int(range_match.group(1)), int(range_match.group(2))
+                if end < start:
+                    start, end = end, start
+                if end - start > 99:
+                    end = start + 99
+                ids.extend(range(start, end + 1))
+            elif part.isdigit():
+                ids.append(int(part))
+    return sorted({i for i in ids if i > 0})[:100]
+
+
+def record_message_ids(video: Dict[str, Any]) -> List[int]:
+    """Selected message IDs from a videosdb record (many-ID fields first)."""
+    for field in (
+        "channel_video_msg_ids",
+        "channel_msg_ids",
+        "message_ids",
+        "msg_ids",
+    ):
+        ids = parse_message_ids(video.get(field))
+        if ids:
+            return ids
+    for field in ("channel_video_msg_id", "channel_msg_id", "message_id", "msg_id"):
+        ids = parse_message_ids(video.get(field))
+        if ids:
+            return ids
+    return []
+
+
+# ---------- Album auto-check (one ID -> full album?) ----------
+
+_pyrogram_client = None
+_pyrogram_lock = asyncio.Lock()
+
+
+async def _get_pyrogram_client():
+    """Lazy MTProto client (bot session), only if API_ID/API_HASH are set."""
+    global _pyrogram_client
+    if not (API_ID and API_HASH):
+        return None
+    if _pyrogram_client is not None:
+        return _pyrogram_client
+    async with _pyrogram_lock:
+        if _pyrogram_client is not None:
+            return _pyrogram_client
+        try:
+            from pyrogram import Client
+
+            client = Client(
+                name="videohubdbbot_album_check",
+                api_id=int(API_ID),
+                api_hash=API_HASH,
+                bot_token=BOT_TOKEN,
+                in_memory=True,
+            )
+            await client.start()
+            _pyrogram_client = client
+            logger.info("Pyrogram album check ready.")
+            return client
+        except Exception as e:
+            logger.warning("Pyrogram album check unavailable: %s", e)
+            return None
+
+
+async def discover_album_ids(channel_id: Any, message_id: int) -> Optional[List[int]]:
+    """Ask Telegram (MTProto) whether this message is part of an album.
+
+    Returns the full album ID list, or None if it is not an album /
+    the check is not available.
+    """
+    client = await _get_pyrogram_client()
+    if client is None:
+        return None
+    try:
+        messages = await client.get_media_group(channel_id, int(message_id))
+    except ValueError:
+        return None  # message does not belong to a media group
+    except Exception as e:
+        logger.warning(
+            "Album check failed for chat=%s msg=%s: %s", channel_id, message_id, e
+        )
+        return None
+    ids = sorted({int(m.id) for m in messages if getattr(m, "id", None)})
+    if len(ids) < 2:
+        return None
+    media_group_id = None
+    for m in messages:
+        if getattr(m, "media_group_id", None):
+            media_group_id = str(m.media_group_id)
+            break
+    try:
+        await db.save_album(channel_id, ids, media_group_id)
+    except Exception as e:
+        logger.warning("Could not cache album %s: %s", ids, e)
+    return ids
+
+
+async def resolve_message_ids(
+    channel_id: Any, selected_ids: List[int], album_auto_check: bool = True
+) -> Tuple[List[int], bool]:
+    """One selected ID -> always check album. Many IDs -> use as selected.
+
+    Returns (message_ids_to_send, is_album).
+    """
+    if len(selected_ids) != 1:
+        return selected_ids, len(selected_ids) > 1
+    if not album_auto_check:
+        return selected_ids, False
+    single = selected_ids[0]
+    # 1) Saved album map (fast, no extra API call)
+    try:
+        known = await db.get_album_message_ids(channel_id, single)
+    except Exception as e:
+        logger.warning("Album map lookup failed: %s", e)
+        known = None
+    if known:
+        return known, True
+    # 2) MTProto check (finds old albums), result is cached in the map
+    found = await discover_album_ids(channel_id, single)
+    if found:
+        return found, True
+    return selected_ids, False
+
+
+# ---------- Album collector (new albums save themselves) ----------
+# When an album is posted in a channel where this bot is admin, Telegram
+# sends one channel_post update per album item, each with media_group_id.
+# Collect them for a few seconds, then save the full ID list. After that,
+# giving any one ID from that album sends the whole album - no API_ID needed.
+
+_album_buffer: Dict[Tuple[int, str], set] = {}
+_album_flush_tasks: Dict[Tuple[int, str], asyncio.Task] = {}
+
+
+async def _flush_album(key: Tuple[int, str]) -> None:
+    try:
+        await asyncio.sleep(3)
+        ids = sorted(_album_buffer.pop(key, set()))
+        _album_flush_tasks.pop(key, None)
+        if len(ids) > 1:
+            channel_id, media_group_id = key
+            merged = await db.save_album(channel_id, ids, media_group_id)
+            logger.info(
+                "Saved album chat=%s ids=%s", channel_id, merged
+            )
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.warning("Album save failed for %s: %s", key, e)
+
+
+@router.channel_post(F.media_group_id)
+async def collect_album_post(message: Message) -> None:
+    if not message.media_group_id:
+        return
+    key = (message.chat.id, str(message.media_group_id))
+    _album_buffer.setdefault(key, set()).add(message.message_id)
+    old_task = _album_flush_tasks.get(key)
+    if old_task and not old_task.done():
+        old_task.cancel()
+    _album_flush_tasks[key] = asyncio.create_task(_flush_album(key))
 
 
 # ---------- Helper functions ----------
@@ -72,32 +310,25 @@ def make_button(
     callback_data: Optional[str] = None,
     style: Optional[str] = None,
 ) -> InlineKeyboardButton:
-    """
-    Create an InlineKeyboardButton with optional Telegram Bot API style
-    ('primary' = blue, 'success' = green, 'danger' = red).
-    Falls back cleanly if an older aiogram version is installed.
-    """
     kwargs: Dict[str, Any] = {"text": text}
     if url:
         kwargs["url"] = url
     elif callback_data:
         kwargs["callback_data"] = callback_data
-
     clean_style = (style or "").strip().lower()
     if clean_style in VALID_BUTTON_STYLES:
         try:
             return InlineKeyboardButton(**kwargs, style=clean_style)
-        except TypeError:
-            logger.warning("Installed aiogram does not support button `style`; update to >=3.25.0 for colors.")
+        except Exception:
+            logger.warning(
+                "Installed aiogram does not support button `style`; update to >=3.25.0."
+            )
     return InlineKeyboardButton(**kwargs)
 
 
-def build_inline_keyboard(buttons_config: List[Dict[str, Any]]) -> Optional[InlineKeyboardMarkup]:
-    """
-    Build InlineKeyboardMarkup from a list of button dicts:
-    [{"text": "Join Channel", "url": "https://t.me/...", "row": 0, "style": "primary"}]
-    Supported styles: "primary" (blue), "success" (green), "danger" (red), or omit for default.
-    """
+def build_inline_keyboard(
+    buttons_config: List[Dict[str, Any]],
+) -> Optional[InlineKeyboardMarkup]:
     if not buttons_config or not isinstance(buttons_config, list):
         return None
     rows_map: Dict[int, List[InlineKeyboardButton]] = {}
@@ -109,8 +340,13 @@ def build_inline_keyboard(buttons_config: List[Dict[str, Any]]) -> Optional[Inli
         style = str(btn.get("style", "")).strip().lower()
         if not text or not url:
             continue
-        row_idx = int(btn.get("row", idx))
-        rows_map.setdefault(row_idx, []).append(make_button(text=text, url=url, style=style))
+        try:
+            row_idx = int(btn.get("row", idx))
+        except Exception:
+            row_idx = idx
+        rows_map.setdefault(row_idx, []).append(
+            make_button(text=text, url=url, style=style)
+        )
     if not rows_map:
         return None
     keyboard = [rows_map[k] for k in sorted(rows_map.keys())]
@@ -129,36 +365,30 @@ def build_task_keyboard(
         style = t.get("button_style") or ""
         if url:
             rows.append([make_button(text=f"📢 {label}", url=url, style=style)])
-    rows.append([make_button(text="✅ Verify", callback_data=f"verify:{unique_id}", style=verify_style)])
+    rows.append(
+        [make_button(text="✅ Verify", callback_data=f"verify:{unique_id}", style=verify_style)]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def normalize_chat_id(raw: Any) -> Any:
     s = str(raw).strip()
-    if s.startswith("-100") and s[1:].isdigit():
-        return int(s)
     if s.lstrip("-").isdigit():
         return int(s)
-    if s.startswith("@"):
-        return s
     return s
 
 
 async def check_incomplete_tasks(user_id: int) -> List[Dict[str, Any]]:
-    """
-    Returns list of active channel/group tasks the user has NOT joined yet.
-    Custom tasks are shown on the prompt and treated as acknowledged when clicking Verify.
-    """
     tasks = await db.get_active_tasks()
     missing: List[Dict[str, Any]] = []
     valid_statuses = {
         ChatMemberStatus.MEMBER,
         ChatMemberStatus.ADMINISTRATOR,
         ChatMemberStatus.CREATOR,
+        ChatMemberStatus.RESTRICTED,
     }
     for task in tasks:
-        t_type = task.get("type", "channel")
-        if t_type == "custom":
+        if task.get("type", "channel") == "custom":
             continue
         chat_id_raw = task.get("chat_id", "")
         if not chat_id_raw:
@@ -166,87 +396,129 @@ async def check_incomplete_tasks(user_id: int) -> List[Dict[str, Any]]:
         chat_id = normalize_chat_id(chat_id_raw)
         try:
             member = await bot.get_chat_member(chat_id=chat_id, user_id=user_id)
-            if member.status not in valid_statuses:
+            is_member = member.status in valid_statuses
+            if member.status == ChatMemberStatus.RESTRICTED:
+                is_member = bool(getattr(member, "is_member", False))
+            if not is_member:
                 missing.append(task)
         except Exception as e:
-            logger.warning("get_chat_member failed for task %s (%s): %s", task.get("id"), chat_id, e)
+            logger.warning(
+                "get_chat_member failed for task %s (%s): %s", task.get("id"), chat_id, e
+            )
             missing.append(task)
     return missing
 
 
-async def deliver_video(user_id: int, chat_id: int, unique_id: str) -> Tuple[bool, str]:
-    """
-    Reads `videosdb` by `unique_id`, extracts `channel_id`, `channel_video_msg_id`,
-    and `title_custom` (fallback `title`), sends video, and saves into `videochat`.
-    """
+async def deliver_video(
+    user_id: int, chat_id: int, unique_id: str
+) -> Tuple[bool, str]:
+    """Send the selected message(s). One ID is album-checked first."""
     video = await db.get_video_by_unique_id(unique_id)
     if not video:
         return False, "Video not found or expired link."
 
     channel_id_raw = video.get("channel_id")
-    video_msg_id_raw = video.get("channel_video_msg_id")
-    if channel_id_raw is None or video_msg_id_raw is None:
-        return False, "This video record is missing channel or message ID."
-
+    if channel_id_raw is None:
+        return False, "This video record is missing channel ID."
     channel_id = normalize_chat_id(channel_id_raw)
-    video_msg_id = int(video_msg_id_raw)
-    custom_text = (video.get("title_custom") or video.get("title") or "").strip()
 
+    selected_ids = record_message_ids(video)
+    if not selected_ids:
+        return False, "This video record is missing message ID."
+
+    custom_text = str(video.get("title_custom") or video.get("title") or "").strip()
     settings = await db.get_settings()
     send_mode = settings.get("send_mode", "copy")
     protect_content = bool(settings.get("protect_content", False))
+    album_auto_check = bool(settings.get("album_auto_check", True))
+
+    # One ID selected -> always check: album or single?
+    message_ids, is_album = await resolve_message_ids(
+        channel_id, selected_ids, album_auto_check=album_auto_check
+    )
 
     try:
-        if send_mode == "forward":
-            sent = await bot.forward_message(
-                chat_id=chat_id,
-                from_chat_id=channel_id,
-                message_id=video_msg_id,
-                protect_content=protect_content,
-            )
-            sent_msg_id = sent.message_id
-            if custom_text:
-                await bot.send_message(
+        sent_ids: List[int] = []
+        if len(message_ids) == 1:
+            # Single message (checked: not an album, or album check off)
+            caption = html.escape(custom_text)[:1024] if custom_text else None
+            if send_mode == "forward":
+                sent = await bot.forward_message(
                     chat_id=chat_id,
-                    text=custom_text,
+                    from_chat_id=channel_id,
+                    message_id=message_ids[0],
                     protect_content=protect_content,
                 )
+                sent_ids.append(sent.message_id)
+                if custom_text:
+                    title_msg = await bot.send_message(
+                        chat_id=chat_id,
+                        text=html.escape(custom_text),
+                        protect_content=protect_content,
+                    )
+                    sent_ids.append(title_msg.message_id)
+            else:
+                copied = await bot.copy_message(
+                    chat_id=chat_id,
+                    from_chat_id=channel_id,
+                    message_id=message_ids[0],
+                    caption=caption,
+                    parse_mode=ParseMode.HTML if caption else None,
+                    protect_content=protect_content,
+                )
+                sent_ids.append(copied.message_id)
         else:
-            copied = await bot.copy_message(
-                chat_id=chat_id,
-                from_chat_id=channel_id,
-                message_id=video_msg_id,
-                caption=custom_text if custom_text else None,
-                parse_mode=ParseMode.HTML if custom_text else None,
-                protect_content=protect_content,
-            )
-            sent_msg_id = copied.message_id
+            # Album / many selected IDs: send together, grouping is kept.
+            if send_mode == "forward":
+                sent_list = await bot.forward_messages(
+                    chat_id=chat_id,
+                    from_chat_id=channel_id,
+                    message_ids=message_ids,
+                    protect_content=protect_content,
+                )
+            else:
+                sent_list = await bot.copy_messages(
+                    chat_id=chat_id,
+                    from_chat_id=channel_id,
+                    message_ids=message_ids,
+                    protect_content=protect_content,
+                    remove_caption=bool(custom_text),
+                )
+            sent_ids.extend(m.message_id for m in sent_list)
+            if custom_text:
+                title_msg = await bot.send_message(
+                    chat_id=chat_id,
+                    text=html.escape(custom_text),
+                    protect_content=protect_content,
+                )
+                sent_ids.append(title_msg.message_id)
 
-        # Save in videochat (no is_deleted column — row is deleted on cron expiry)
-        await db.add_videochat(
-            user_id=user_id,
-            chat_id=chat_id,
-            message_id=sent_msg_id,
-            unique_id=unique_id,
-        )
-        return True, "Video sent successfully."
+        if not sent_ids:
+            return False, "Could not send: message(s) not found in the channel."
+
+        # Track every sent message so auto-delete removes the full album.
+        for sent_id in sent_ids:
+            await db.add_videochat(
+                user_id=user_id,
+                chat_id=chat_id,
+                message_id=sent_id,
+                unique_id=unique_id,
+            )
+        kind = "Album" if is_album else "Video"
+        return True, f"{kind} sent successfully ({len(sent_ids)} message(s))."
     except TelegramForbiddenError:
         await db.set_user_blocked(user_id, True)
         return False, "Bot is blocked by the user."
     except TelegramBadRequest as e:
-        logger.error("Failed to deliver video %s: %s", unique_id, e)
+        logger.error("Failed to deliver %s ids=%s: %s", unique_id, message_ids, e)
         return False, f"Could not send video: {e}"
     except Exception as e:
-        logger.exception("Unexpected error delivering video %s", unique_id)
+        logger.exception("Unexpected error delivering %s", unique_id)
         return False, f"Unexpected error: {e}"
 
 
-
 async def notify_admins_new_user(
-    uid: int,
-    username: str,
-    full_name: str,
-    start_arg: str = "",
+    uid: int, username: str, full_name: str, start_arg: str = ""
 ) -> None:
     if not ADMIN_IDS:
         return
@@ -267,19 +539,21 @@ async def notify_admins_new_user(
     )
     for admin_id in ADMIN_IDS:
         try:
-            await bot.send_message(chat_id=admin_id, text=text, disable_web_page_preview=True)
+            await bot.send_message(
+                chat_id=admin_id, text=text, disable_web_page_preview=True
+            )
         except Exception as e:
-            logger.warning("Failed to notify admin %s about new user %s: %s", admin_id, uid, e)
+            logger.warning("Failed to notify admin %s: %s", admin_id, e)
 
-# ---------- Telegram Bot Handlers ----------
+
+# ---------- Telegram handlers ----------
 
 @router.message(Command("admin"))
 async def cmd_admin(message: Message) -> None:
     if not message.from_user or message.from_user.id not in ADMIN_IDS:
         return
     await message.answer(
-        f"<b>Admin Panel</b>\n{BASE_URL}/admin\n\n"
-        f"<b>Cron URL</b>\n<code>{BASE_URL}/api/cron?key={CRON_SECRET}</code>",
+        f"<b>Admin Panel</b>\n{BASE_URL}/admin",
         disable_web_page_preview=True,
     )
 
@@ -290,9 +564,9 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
         return
     uid = message.from_user.id
     chat_id = message.chat.id
-
     uname = message.from_user.username or ""
     fname = message.from_user.full_name or ""
+
     user_doc, is_new = await db.upsert_user(uid, username=uname, full_name=fname)
     if user_doc.get("is_blocked"):
         return
@@ -302,13 +576,16 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
 
     if is_new and settings.get("notify_admin_new_user", True):
         asyncio.create_task(notify_admins_new_user(uid, uname, fname, unique_id))
+
     if not unique_id:
-        start_msg = settings.get("start_msg", "Welcome!")
         kb = build_inline_keyboard(settings.get("start_buttons", []))
-        await message.answer(start_msg, reply_markup=kb, disable_web_page_preview=True)
+        await message.answer(
+            settings.get("start_msg", "Welcome!"),
+            reply_markup=kb,
+            disable_web_page_preview=True,
+        )
         return
 
-    # Deep-link /start <unique_id>
     active_tasks = await db.get_active_tasks()
     if active_tasks:
         missing = await check_incomplete_tasks(uid)
@@ -345,14 +622,11 @@ async def cb_verify(callback: CallbackQuery) -> None:
         await callback.answer("You are blocked from using this bot.", show_alert=True)
         return
 
-    unique_id = callback.data.split("verify:", 1)[1].strip()
+    unique_id = (callback.data or "").split("verify:", 1)[1].strip()
     missing = await check_incomplete_tasks(uid)
     if missing:
         names = ", ".join(t.get("name", "Task") for t in missing[:3])
-        await callback.answer(
-            f"Please join first: {names}",
-            show_alert=True,
-        )
+        await callback.answer(f"Please join first: {names}", show_alert=True)
         return
 
     await callback.answer("Verified! Sending your video...")
@@ -366,7 +640,7 @@ async def cb_verify(callback: CallbackQuery) -> None:
         await bot.send_message(chat_id=chat_id, text=info)
 
 
-# ---------- Cron Execution Logic ----------
+# ---------- Auto-delete cron ----------
 
 async def run_cleanup_cron() -> Dict[str, Any]:
     settings = await db.get_settings()
@@ -376,13 +650,12 @@ async def run_cleanup_cron() -> Dict[str, Any]:
     delete_kb = build_inline_keyboard(settings.get("delete_buttons", []))
 
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=delay_minutes)
-    expired_docs = await db.get_expired_videochat(cutoff)
+    expired_docs = await db.get_expired_videochat(cutoff, limit=500)
 
     deleted_count = 0
     failed_count = 0
     notified_count = 0
-    # Track which users had a video deleted in this run
-    users_with_deletions: Dict[int, int] = {}  # user_id -> chat_id
+    users_with_deletions: Dict[int, int] = {}
 
     for doc in expired_docs:
         doc_id = doc["_id"]
@@ -395,7 +668,7 @@ async def run_cleanup_cron() -> Dict[str, Any]:
                 await bot.delete_message(chat_id=chat_id, message_id=int(msg_id))
                 deleted_count += 1
             except TelegramRetryAfter as e:
-                await asyncio.sleep(e.retry_after)
+                await asyncio.sleep(min(e.retry_after, 30))
                 try:
                     await bot.delete_message(chat_id=chat_id, message_id=int(msg_id))
                     deleted_count += 1
@@ -405,20 +678,16 @@ async def run_cleanup_cron() -> Dict[str, Any]:
                 failed_count += 1
                 if user_id:
                     await db.set_user_blocked(int(user_id), True)
-            except TelegramBadRequest as e:
-                logger.info("delete_message skipped for chat=%s msg=%s: %s", chat_id, msg_id, e)
-                failed_count += 1
             except Exception as e:
-                logger.warning("delete_message error for chat=%s msg=%s: %s", chat_id, msg_id, e)
+                logger.info(
+                    "delete_message skipped chat=%s msg=%s: %s", chat_id, msg_id, e
+                )
                 failed_count += 1
 
-        # Always remove the row from `videochat` once processed
         await db.delete_videochat_by_id(doc_id)
-
         if user_id and chat_id:
             users_with_deletions[int(user_id)] = int(chat_id)
 
-    # Send at most 1 after-delete notification per user per cooldown window (default 60 min / 1 hour)
     if delete_msg:
         for uid, chat_id in users_with_deletions.items():
             try:
@@ -435,7 +704,7 @@ async def run_cleanup_cron() -> Dict[str, Any]:
             except TelegramForbiddenError:
                 await db.set_user_blocked(uid, True)
             except Exception as e:
-                logger.warning("Failed sending delete_msg to chat=%s: %s", chat_id, e)
+                logger.warning("Failed delete_msg to chat=%s: %s", chat_id, e)
 
     return {
         "ok": True,
@@ -449,44 +718,105 @@ async def run_cleanup_cron() -> Dict[str, Any]:
     }
 
 
-# ---------- aiohttp Web Server (Health, Cron, Admin Panel) ----------
+# ---------- Web server (health, cron, admin panel) ----------
 
 def check_admin_auth(request: web.Request) -> bool:
+    import hmac
+
     provided = (
-        request.headers.get("X-Admin-Password")
-        or request.query.get("password")
-        or ""
+        request.headers.get("X-Admin-Password") or request.query.get("password") or ""
     ).strip()
-    return bool(ADMIN_PASSWORD) and provided == ADMIN_PASSWORD
+    return bool(ADMIN_PASSWORD) and hmac.compare_digest(provided, ADMIN_PASSWORD)
+
+
+def unauthorized() -> web.Response:
+    return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
 
 
 async def handle_health(request: web.Request) -> web.Response:
-    return web.json_response({"status": "running", "bot": "videohubdbbot", "mode": "webhook"})
+    return web.json_response(
+        {
+            "status": "running",
+            "bot": "videohubdbbot",
+            "mode": "webhook",
+            "album_auto_check": True,
+            "pyrogram_album_check": bool(API_ID and API_HASH),
+        }
+    )
 
 
 async def handle_cron(request: web.Request) -> web.Response:
+    import hmac
+
     key = request.query.get("key", "").strip()
-    if not CRON_SECRET or key != CRON_SECRET:
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    result = await run_cleanup_cron()
-    return web.json_response(result)
+    if not CRON_SECRET or not hmac.compare_digest(key, CRON_SECRET):
+        return unauthorized()
+    return web.json_response(await run_cleanup_cron())
 
 
 async def handle_admin_page(request: web.Request) -> web.Response:
     html_path = Path(__file__).parent / "templates" / "admin.html"
-    return web.Response(text=html_path.read_text(encoding="utf-8"), content_type="text/html")
+    if not html_path.exists():
+        return web.Response(text="admin.html missing", status=500)
+    return web.Response(
+        text=html_path.read_text(encoding="utf-8"), content_type="text/html"
+    )
 
 
 async def api_admin_stats(request: web.Request) -> web.Response:
     if not check_admin_auth(request):
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    stats = await db.get_stats()
-    return web.json_response({"ok": True, "stats": stats, "cron_url": f"{BASE_URL}/api/cron?key={CRON_SECRET}"})
+        return unauthorized()
+    cron_url = f"{BASE_URL}/api/cron?key={CRON_SECRET}" if CRON_SECRET else ""
+    return web.json_response(
+        {
+            "ok": True,
+            "stats": await db.get_stats(),
+            "cron_url": cron_url,
+            "pyrogram_album_check": bool(API_ID and API_HASH),
+        }
+    )
+
+
+async def api_admin_list_albums(request: web.Request) -> web.Response:
+    if not check_admin_auth(request):
+        return unauthorized()
+    return web.json_response({"ok": True, "albums": await db.list_albums(limit=200)})
+
+
+async def api_admin_check_album(request: web.Request) -> web.Response:
+    """Admin tool: give channel ID + one message ID, see album or single."""
+    if not check_admin_auth(request):
+        return unauthorized()
+    try:
+        p = await request.json()
+        channel_id = normalize_chat_id(p.get("channel_id", ""))
+        selected = parse_message_ids(p.get("message_ids", p.get("message_id")))
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request"}, status=400)
+    if not channel_id or not selected:
+        return web.json_response(
+            {"ok": False, "error": "channel_id and message_id are required"},
+            status=400,
+        )
+    message_ids, is_album = await resolve_message_ids(
+        channel_id, selected, album_auto_check=True
+    )
+    return web.json_response(
+        {
+            "ok": True,
+            "channel_id": str(channel_id),
+            "selected_ids": selected,
+            "message_ids": message_ids,
+            "is_album": is_album,
+            "count": len(message_ids),
+            "pyrogram_album_check": bool(API_ID and API_HASH),
+        }
+    )
 
 
 async def api_admin_get_settings(request: web.Request) -> web.Response:
     if not check_admin_auth(request):
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        return unauthorized()
     s = await db.get_settings()
     s.pop("_id", None)
     return web.json_response({"ok": True, "settings": s})
@@ -494,26 +824,33 @@ async def api_admin_get_settings(request: web.Request) -> web.Response:
 
 async def api_admin_update_settings(request: web.Request) -> web.Response:
     if not check_admin_auth(request):
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    payload = await request.json()
-    updated = await db.update_settings(payload)
+        return unauthorized()
+    try:
+        payload = await request.json()
+        updated = await db.update_settings(payload)
+    except Exception as e:
+        return web.json_response({"ok": False, "error": str(e)}, status=400)
     updated.pop("_id", None)
     return web.json_response({"ok": True, "settings": updated})
 
 
 async def api_admin_list_tasks(request: web.Request) -> web.Response:
     if not check_admin_auth(request):
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    tasks = await db.list_tasks()
-    return web.json_response({"ok": True, "tasks": tasks})
+        return unauthorized()
+    return web.json_response({"ok": True, "tasks": await db.list_tasks()})
 
 
 async def api_admin_create_task(request: web.Request) -> web.Response:
     if not check_admin_auth(request):
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    p = await request.json()
+        return unauthorized()
+    try:
+        p = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Invalid JSON"}, status=400)
     if not p.get("name") or not p.get("url"):
-        return web.json_response({"ok": False, "error": "name and url are required"}, status=400)
+        return web.json_response(
+            {"ok": False, "error": "name and url are required"}, status=400
+        )
     task = await db.create_task(
         name=p["name"],
         url=p["url"],
@@ -527,9 +864,12 @@ async def api_admin_create_task(request: web.Request) -> web.Response:
 
 async def api_admin_update_task(request: web.Request) -> web.Response:
     if not check_admin_auth(request):
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    task_id = int(request.match_info["task_id"])
-    p = await request.json()
+        return unauthorized()
+    try:
+        task_id = int(request.match_info["task_id"])
+        p = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request"}, status=400)
     task = await db.update_task(task_id, p)
     if not task:
         return web.json_response({"ok": False, "error": "Task not found"}, status=404)
@@ -538,25 +878,29 @@ async def api_admin_update_task(request: web.Request) -> web.Response:
 
 async def api_admin_delete_task(request: web.Request) -> web.Response:
     if not check_admin_auth(request):
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    task_id = int(request.match_info["task_id"])
-    deleted = await db.delete_task(task_id)
-    return web.json_response({"ok": deleted})
+        return unauthorized()
+    try:
+        task_id = int(request.match_info["task_id"])
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad task id"}, status=400)
+    return web.json_response({"ok": await db.delete_task(task_id)})
 
 
 async def api_admin_list_users(request: web.Request) -> web.Response:
     if not check_admin_auth(request):
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    search = request.query.get("search", "")
-    users = await db.list_users(limit=200, search=search)
+        return unauthorized()
+    users = await db.list_users(limit=200, search=request.query.get("search", ""))
     return web.json_response({"ok": True, "users": users})
 
 
 async def api_admin_toggle_block(request: web.Request) -> web.Response:
     if not check_admin_auth(request):
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    uid = int(request.match_info["uid"])
-    p = await request.json()
+        return unauthorized()
+    try:
+        uid = int(request.match_info["uid"])
+        p = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request"}, status=400)
     blocked = bool(p.get("is_blocked", False))
     ok = await db.set_user_blocked(uid, blocked)
     return web.json_response({"ok": ok, "uid": uid, "is_blocked": blocked})
@@ -564,16 +908,16 @@ async def api_admin_toggle_block(request: web.Request) -> web.Response:
 
 async def api_admin_list_videochat(request: web.Request) -> web.Response:
     if not check_admin_auth(request):
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    rows = await db.list_videochat(limit=200)
-    return web.json_response({"ok": True, "videochat": rows})
+        return unauthorized()
+    return web.json_response(
+        {"ok": True, "videochat": await db.list_videochat(limit=200)}
+    )
 
 
 async def api_admin_run_cron(request: web.Request) -> web.Response:
     if not check_admin_auth(request):
-        return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-    result = await run_cleanup_cron()
-    return web.json_response(result)
+        return unauthorized()
+    return web.json_response(await run_cleanup_cron())
 
 
 async def on_startup(app: web.Application) -> None:
@@ -583,20 +927,27 @@ async def on_startup(app: web.Application) -> None:
         await bot.set_webhook(
             url=webhook_url,
             secret_token=WEBHOOK_SECRET or None,
+            # Includes channel_post, so new albums are saved automatically.
             allowed_updates=dp.resolve_used_update_types(),
-            drop_pending_updates=True,
+            drop_pending_updates=False,
         )
         logger.info("Webhook set to %s", webhook_url)
     else:
         logger.warning(
-            "BASE_URL (%s) is not HTTPS — skipping set_webhook. "
-            "Set BASE_URL to your Render or ngrok HTTPS URL for Telegram webhooks.",
+            "BASE_URL (%s) is not HTTPS - skipping set_webhook. "
+            "Set BASE_URL to your Render/ngrok HTTPS URL.",
             BASE_URL,
         )
 
 
 async def on_shutdown(app: web.Application) -> None:
-    # Do not delete webhook on restart so Render redeploys don't lose updates
+    global _pyrogram_client
+    if _pyrogram_client is not None:
+        try:
+            await _pyrogram_client.stop()
+        except Exception:
+            pass
+        _pyrogram_client = None
     await bot.session.close()
     await db.close()
 
@@ -617,14 +968,13 @@ def create_web_app() -> web.Application:
     app.router.add_post("/api/admin/users/{uid}/block", api_admin_toggle_block)
     app.router.add_get("/api/admin/videochat", api_admin_list_videochat)
     app.router.add_post("/api/admin/cron/run", api_admin_run_cron)
+    app.router.add_get("/api/admin/albums", api_admin_list_albums)
+    app.router.add_post("/api/admin/album/check", api_admin_check_album)
 
-    # aiogram webhook handler (no polling)
-    webhook_requests_handler = SimpleRequestHandler(
-        dispatcher=dp,
-        bot=bot,
-        secret_token=WEBHOOK_SECRET or None,
+    webhook_handler = SimpleRequestHandler(
+        dispatcher=dp, bot=bot, secret_token=WEBHOOK_SECRET or None
     )
-    webhook_requests_handler.register(app, path=WEBHOOK_PATH)
+    webhook_handler.register(app, path=WEBHOOK_PATH)
     setup_application(app, dp, bot=bot)
 
     app.on_startup.append(on_startup)
@@ -633,5 +983,5 @@ def create_web_app() -> web.Application:
 
 
 if __name__ == "__main__":
-    logger.info("Starting videohubdbbot in WEBHOOK mode on port %s (%s)", PORT, WEBHOOK_PATH)
+    logger.info("Starting videohubdbbot WEBHOOK on port %s (%s)", PORT, WEBHOOK_PATH)
     web.run_app(create_web_app(), host="0.0.0.0", port=PORT)

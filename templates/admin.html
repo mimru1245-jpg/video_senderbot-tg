@@ -1,553 +1,925 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>videohubdbbot Admin Panel</title>
-  <style>
-    :root {
-      --bg: #0f172a;
-      --surface: #1e293b;
-      --surface2: #334155;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --accent-dark: #0284c7;
-      --danger: #ef4444;
-      --success: #22c55e;
-      --border: #334155;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
-    }
-    .login-box {
-      max-width: 360px;
-      margin: 120px auto;
-      background: var(--surface);
-      padding: 28px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-    }
-    .login-box h2 { margin-bottom: 16px; font-size: 1.25rem; }
-    .container { max-width: 1100px; margin: 0 auto; padding: 20px; }
-    header {
-      display: flex; justify-content: space-between; align-items: center;
-      margin-bottom: 20px; flex-wrap: wrap; gap: 12px;
-    }
-    header h1 { font-size: 1.4rem; color: var(--accent); }
-    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
-    .tab-btn {
-      background: var(--surface); color: var(--muted); border: 1px solid var(--border);
-      padding: 8px 16px; border-radius: 8px; cursor: pointer; font-weight: 500;
-    }
-    .tab-btn.active { background: var(--accent-dark); color: #fff; border-color: var(--accent); }
-    .card {
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 12px; padding: 20px; margin-bottom: 16px;
-    }
-    .grid-stats {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;
-    }
-    .stat-box { background: var(--bg); border: 1px solid var(--border); padding: 16px; border-radius: 10px; }
-    .stat-label { color: var(--muted); font-size: 0.85rem; }
-    .stat-val { font-size: 1.7rem; font-weight: 700; margin-top: 6px; color: var(--accent); }
-    label { display: block; font-size: 0.88rem; color: var(--muted); margin: 12px 0 4px; }
-    input, textarea, select {
-      width: 100%; background: var(--bg); color: var(--text);
-      border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 0.92rem;
-    }
-    textarea { min-height: 90px; resize: vertical; font-family: monospace; }
-    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
-    @media (max-width: 640px) { .row-2, .row-3 { grid-template-columns: 1fr; } }
-    button {
-      background: var(--accent-dark); color: #fff; border: none;
-      padding: 9px 16px; border-radius: 8px; cursor: pointer; font-weight: 600;
-    }
-    button:hover { background: var(--accent); color: #0f172a; }
-    .btn-danger { background: var(--danger); }
-    .btn-danger:hover { background: #dc2626; color: #fff; }
-    .btn-secondary { background: var(--surface2); }
-    .btn-sm { padding: 5px 10px; font-size: 0.8rem; }
-    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.88rem; }
-    th, td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 600; }
-    .badge { padding: 2px 8px; border-radius: 99px; font-size: 0.75rem; font-weight: 600; display: inline-block; }
-    .badge-ok { background: #14532d; color: #86efac; }
-    .badge-off { background: #7f1d1d; color: #fca5a5; }
-    .badge-primary { background: #0c4a6e; color: #7dd3fc; }
-    .badge-success { background: #14532d; color: #86efac; }
-    .badge-danger { background: #7f1d1d; color: #fca5a5; }
-    .hidden { display: none; }
-    .toast {
-      position: fixed; bottom: 20px; right: 20px; background: var(--success);
-      color: #052e16; padding: 10px 18px; border-radius: 8px; font-weight: 600;
-    }
-    .code-line {
-      background: var(--bg); padding: 10px; border-radius: 8px;
-      font-family: monospace; word-break: break-all; margin-top: 8px; font-size: 0.85rem;
-    }
-    .hint { color: var(--muted); font-size: 0.82rem; margin-top: 4px; }
-    .check-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-    .check-row input { width: auto; }
-  </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>videohubdbbot Admin Panel</title>
+<style>
+  :root{
+    --bg:#0f172a; --surface:rgba(30,41,59,.82); --surface-solid:#1e293b;
+    --surface2:#334155; --text:#f8fafc; --muted:#94a3b8;
+    --accent:#38bdf8; --accent2:#818cf8; --accent-dark:#0284c7;
+    --danger:#ef4444; --success:#22c55e; --warning:#f59e0b;
+    --border:rgba(148,163,184,.22); --radius:14px;
+    --shadow:0 18px 45px rgba(2,6,23,.45);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    background:var(--bg);color:var(--text);min-height:100vh;overflow-x:hidden;
+  }
+  /* Animated background */
+  body::before{
+    content:"";position:fixed;inset:-40%;z-index:-2;pointer-events:none;
+    background:
+      radial-gradient(circle at 20% 20%,rgba(56,189,248,.28),transparent 34%),
+      radial-gradient(circle at 82% 12%,rgba(129,140,248,.26),transparent 32%),
+      radial-gradient(circle at 65% 88%,rgba(34,197,94,.16),transparent 34%),
+      linear-gradient(135deg,#0f172a,#111c33 48%,#0b1224);
+    animation:bgFloat 16s ease-in-out infinite alternate;
+  }
+  body::after{
+    content:"";position:fixed;width:420px;height:420px;border-radius:50%;
+    right:-160px;top:-160px;z-index:-1;pointer-events:none;
+    background:radial-gradient(circle,rgba(56,189,248,.32),transparent 68%);
+    filter:blur(8px);animation:orbFloat 9s ease-in-out infinite alternate;
+  }
+  @keyframes bgFloat{from{transform:translate3d(-2%,-1%,0) scale(1)}to{transform:translate3d(2%,2%,0) scale(1.06)}}
+  @keyframes orbFloat{from{transform:translateY(0)}to{transform:translateY(90px)}}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
+  @keyframes popIn{from{opacity:0;transform:scale(.96) translateY(10px)}to{opacity:1;transform:scale(1) translateY(0)}}
+  @keyframes shake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(4px)}30%,50%,70%{transform:translateX(-7px)}40%,60%{transform:translateX(7px)}}
+  @keyframes pulseDot{0%{box-shadow:0 0 0 0 rgba(34,197,94,.55)}70%{box-shadow:0 0 0 9px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
+  @keyframes toastIn{from{opacity:0;transform:translateY(18px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}
+  @keyframes rowIn{from{opacity:0;transform:translateX(-8px)}to{opacity:1;transform:translateX(0)}}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+
+  #progressBar{
+    position:fixed;top:0;left:0;height:3px;width:0;z-index:99;
+    background:linear-gradient(90deg,var(--accent),var(--accent2),var(--success));
+    transition:width .35s ease,opacity .3s ease;opacity:0;
+  }
+  .login-box{
+    max-width:380px;margin:11vh auto;padding:32px;border-radius:20px;
+    background:var(--surface);border:1px solid var(--border);
+    box-shadow:var(--shadow);backdrop-filter:blur(16px);
+    animation:popIn .55s cubic-bezier(.2,.9,.25,1.2) both;
+  }
+  .login-box.shake{animation:shake .5s ease}
+  .login-box h2{font-size:1.35rem;margin-bottom:6px}
+  .login-logo{
+    width:56px;height:56px;border-radius:16px;display:grid;place-items:center;
+    font-size:28px;margin-bottom:16px;color:#fff;
+    background:linear-gradient(135deg,var(--accent-dark),var(--accent2));
+    box-shadow:0 12px 28px rgba(2,132,199,.45);
+  }
+  .container{max-width:1180px;margin:0 auto;padding:22px}
+  header{
+    display:flex;justify-content:space-between;align-items:center;
+    margin-bottom:20px;flex-wrap:wrap;gap:12px;animation:fadeUp .5s ease both;
+  }
+  header h1{
+    font-size:1.55rem;letter-spacing:-.02em;
+    background:linear-gradient(90deg,var(--accent),#a5b4fc,var(--success));
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .live-dot{
+    display:inline-block;width:9px;height:9px;border-radius:50%;
+    background:var(--success);margin-right:7px;animation:pulseDot 1.8s infinite;
+  }
+  .header-actions{display:flex;gap:8px;flex-wrap:wrap}
+  .tabs{
+    display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px;padding:6px;
+    background:rgba(15,23,42,.55);border:1px solid var(--border);
+    border-radius:16px;backdrop-filter:blur(12px);animation:fadeUp .55s .05s ease both;
+  }
+  .tab-btn{
+    background:transparent;color:var(--muted);border:1px solid transparent;
+    padding:9px 16px;border-radius:11px;cursor:pointer;font-weight:600;
+    transition:all .25s ease;
+  }
+  .tab-btn:hover{color:var(--text);transform:translateY(-1px)}
+  .tab-btn.active{
+    color:#fff;border-color:rgba(56,189,248,.55);
+    background:linear-gradient(135deg,var(--accent-dark),#4f46e5);
+    box-shadow:0 10px 24px rgba(2,132,199,.38);
+  }
+  .tab-panel{animation:fadeUp .45s ease both}
+  .card{
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:var(--radius);padding:20px;margin-bottom:16px;
+    box-shadow:var(--shadow);backdrop-filter:blur(14px);
+    animation:fadeUp .5s ease both;transition:transform .25s ease,border-color .25s ease;
+  }
+  .card:hover{border-color:rgba(56,189,248,.42)}
+  .card h3{margin-bottom:6px}
+  .grid-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px}
+  .stat-box{
+    background:linear-gradient(160deg,rgba(15,23,42,.92),rgba(30,41,59,.72));
+    border:1px solid var(--border);padding:17px;border-radius:13px;
+    animation:popIn .55s ease both;transition:transform .25s ease,box-shadow .25s ease;
+  }
+  .stat-box:hover{transform:translateY(-4px);box-shadow:0 16px 32px rgba(2,6,23,.42)}
+  .stat-box:nth-child(2){animation-delay:.05s}.stat-box:nth-child(3){animation-delay:.1s}
+  .stat-box:nth-child(4){animation-delay:.15s}.stat-box:nth-child(5){animation-delay:.2s}
+  .stat-box:nth-child(6){animation-delay:.25s}
+  .stat-icon{font-size:1.25rem;margin-bottom:8px}
+  .stat-label{color:var(--muted);font-size:.85rem}
+  .stat-val{font-size:1.75rem;font-weight:800;margin-top:5px;color:var(--accent)}
+  label{display:block;font-size:.88rem;color:var(--muted);margin:12px 0 5px}
+  input,textarea,select{
+    width:100%;background:rgba(15,23,42,.88);color:var(--text);
+    border:1px solid var(--border);border-radius:10px;padding:10px 11px;
+    font-size:.92rem;outline:none;transition:border-color .2s ease,box-shadow .2s ease;
+  }
+  input:focus,textarea:focus,select:focus{
+    border-color:var(--accent);box-shadow:0 0 0 4px rgba(56,189,248,.16);
+  }
+  textarea{min-height:90px;resize:vertical;font-family:ui-monospace,Menlo,monospace}
+  .row-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .row-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+  @media(max-width:680px){.row-2,.row-3{grid-template-columns:1fr}.container{padding:14px}}
+  button{
+    background:linear-gradient(135deg,var(--accent-dark),#2563eb);color:#fff;border:none;
+    padding:9px 16px;border-radius:10px;cursor:pointer;font-weight:700;
+    transition:transform .18s ease,box-shadow .18s ease,filter .18s ease;
+  }
+  button:hover{transform:translateY(-2px);box-shadow:0 12px 24px rgba(2,132,199,.36);filter:brightness(1.1)}
+  button:active{transform:translateY(0) scale(.98)}
+  button:disabled{opacity:.55;cursor:wait;transform:none}
+  .btn-danger{background:linear-gradient(135deg,#dc2626,var(--danger))}
+  .btn-success{background:linear-gradient(135deg,#15803d,var(--success))}
+  .btn-secondary{background:var(--surface2)}
+  .btn-sm{padding:5px 10px;font-size:.8rem;border-radius:8px}
+  .table-wrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;margin-top:12px;font-size:.88rem;min-width:640px}
+  th,td{text-align:left;padding:10px;border-bottom:1px solid var(--border);vertical-align:middle}
+  th{color:var(--muted);font-weight:700}
+  tbody tr{animation:rowIn .35s ease both;transition:background .18s ease}
+  tbody tr:hover{background:rgba(56,189,248,.07)}
+  .badge{padding:3px 9px;border-radius:99px;font-size:.75rem;font-weight:700;display:inline-block}
+  .badge-ok,.badge-success{background:#14532d;color:#86efac}
+  .badge-off,.badge-danger{background:#7f1d1d;color:#fca5a5}
+  .badge-primary{background:#0c4a6e;color:#7dd3fc}
+  .badge-warning{background:#713f12;color:#fde68a}
+  .hidden{display:none!important}
+  .toast{
+    position:fixed;bottom:22px;right:22px;z-index:100;background:var(--success);
+    color:#052e16;padding:12px 18px;border-radius:12px;font-weight:800;
+    box-shadow:var(--shadow);animation:toastIn .35s cubic-bezier(.2,.9,.25,1.25) both;
+    max-width:min(92vw,460px);
+  }
+  .code-line{
+    background:rgba(15,23,42,.92);padding:11px;border-radius:10px;
+    font-family:ui-monospace,Menlo,monospace;word-break:break-all;
+    margin-top:8px;font-size:.85rem;border:1px solid var(--border);
+  }
+  .hint{color:var(--muted);font-size:.82rem;margin-top:5px;line-height:1.45}
+  .check-row{display:flex;align-items:center;gap:10px;margin-top:13px}
+  .check-row label{margin:0;color:var(--text)}
+  /* Toggle switch */
+  .switch{position:relative;width:48px;height:27px;flex:0 0 auto}
+  .switch input{opacity:0;width:0;height:0}
+  .slider{
+    position:absolute;inset:0;cursor:pointer;border-radius:99px;
+    background:#475569;transition:.25s ease;
+  }
+  .slider::before{
+    content:"";position:absolute;width:21px;height:21px;left:3px;top:3px;
+    border-radius:50%;background:#fff;transition:.25s ease;
+  }
+  .switch input:checked + .slider{background:linear-gradient(90deg,var(--accent-dark),var(--success))}
+  .switch input:checked + .slider::before{transform:translateX(21px)}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+  .chip{
+    padding:5px 10px;border-radius:99px;font-family:ui-monospace,Menlo,monospace;
+    background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.4);
+    color:#bae6fd;font-size:.82rem;animation:popIn .35s ease both;
+  }
+  .empty{color:var(--muted);text-align:center;padding:26px 10px}
+  .spinner{
+    width:18px;height:18px;border-radius:50%;display:inline-block;vertical-align:-4px;
+    border:3px solid rgba(148,163,184,.3);border-top-color:var(--accent);
+    animation:spin .7s linear infinite;margin-right:8px;
+  }
+  .preview-phone{
+    max-width:360px;margin-top:10px;padding:14px;border-radius:16px;
+    background:rgba(15,23,42,.9);border:1px solid var(--border);
+  }
+  .preview-btn{
+    display:block;text-align:center;padding:10px;border-radius:10px;margin-top:8px;
+    background:#334155;color:#fff;font-weight:700;font-size:.9rem;
+  }
+  .preview-btn.primary{background:#0284c7}.preview-btn.success{background:#16a34a}
+  .preview-btn.danger{background:#dc2626}
+  .unsaved-dot{color:var(--warning);font-weight:800}
+  a{color:var(--accent)}
+  @media(prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.001s!important;transition-duration:.001s!important}
+  }
+</style>
 </head>
 <body>
-  <div id="loginView" class="login-box hidden">
-    <h2>Admin Login</h2>
-    <label>Admin Password</label>
-    <input type="password" id="loginPwd" placeholder="Enter ADMIN_PASSWORD" />
-    <br /><br />
-    <button onclick="doLogin()" style="width:100%;">Sign In</button>
-    <p id="loginErr" style="color:#fca5a5; margin-top:10px; font-size:0.85rem;"></p>
+<div id="progressBar"></div>
+
+<div id="loginView" class="login-box hidden">
+  <div class="login-logo">🎬</div>
+  <h2>Admin Login</h2>
+  <p class="hint">videohubdbbot control panel</p>
+  <label>Admin Password</label>
+  <input type="password" id="loginPwd" placeholder="Enter ADMIN_PASSWORD"
+         onkeydown="if(event.key==='Enter')doLogin()" />
+  <br /><br />
+  <button id="loginBtn" onclick="doLogin()" style="width:100%;">Sign In</button>
+  <p id="loginErr" style="color:#fca5a5;margin-top:10px;font-size:.85rem;"></p>
+</div>
+
+<div id="appView" class="container hidden">
+  <header>
+    <div>
+      <h1>🎬 videohubdbbot Admin</h1>
+      <p class="hint"><span class="live-dot"></span><span id="liveText">Connected</span>
+        · <span id="lastRefresh">not refreshed yet</span></p>
+    </div>
+    <div class="header-actions">
+      <button class="btn-secondary" onclick="refreshCurrent()">↻ Refresh</button>
+      <button onclick="runCronNow(this)">▶ Run Cron Now</button>
+      <button class="btn-danger" onclick="logout()">Logout</button>
+    </div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="dashboard" onclick="showTab('dashboard',this)">📊 Dashboard</button>
+    <button class="tab-btn" data-tab="albums" onclick="showTab('albums',this)">🖼️ Albums</button>
+    <button class="tab-btn" data-tab="settings" onclick="showTab('settings',this)">⚙️ Settings</button>
+    <button class="tab-btn" data-tab="tasks" onclick="showTab('tasks',this)">✅ Tasks</button>
+    <button class="tab-btn" data-tab="users" onclick="showTab('users',this)">👥 Users</button>
+    <button class="tab-btn" data-tab="videochat" onclick="showTab('videochat',this)">⏳ Video Queue</button>
   </div>
 
-  <div id="appView" class="container hidden">
-    <header>
-      <h1>videohubdbbot Admin</h1>
-      <div style="display:flex; gap:8px;">
-        <button class="btn-secondary" onclick="runCronNow()">Run Cron Now</button>
-        <button class="btn-danger" onclick="logout()">Logout</button>
+  <!-- Dashboard -->
+  <section id="tab-dashboard" class="tab-panel">
+    <div class="card"><div class="grid-stats" id="statsGrid"></div></div>
+    <div class="card">
+      <h3>⏰ Cron Endpoint</h3>
+      <div class="code-line" id="cronUrlBox">Loading...</div>
+      <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+        <button class="btn-secondary btn-sm" onclick="copyCronUrl()">📋 Copy cron URL</button>
+        <button class="btn-sm" onclick="runCronNow(this)">▶ Run once now</button>
       </div>
-    </header>
-
-    <div class="tabs">
-      <button class="tab-btn active" onclick="showTab('dashboard', this)">Dashboard</button>
-      <button class="tab-btn" onclick="showTab('settings', this)">Settings</button>
-      <button class="tab-btn" onclick="showTab('tasks', this)">Tasks</button>
-      <button class="tab-btn" onclick="showTab('users', this)">Users</button>
-      <button class="tab-btn" onclick="showTab('videochat', this)">Video Queue</button>
+      <p class="hint" style="margin-top:10px;">
+        Hit this URL every 1–5 minutes via cron-job.org or your host scheduler.
+        Expired videos/albums are deleted from Telegram and removed from
+        <code>videochat</code>. Each user gets at most <b>1</b> after-delete
+        notification per cooldown window (default 60 min).
+      </p>
     </div>
-
-    <!-- Dashboard -->
-    <div id="tab-dashboard">
-      <div class="card">
-        <div class="grid-stats" id="statsGrid"></div>
-      </div>
-      <div class="card">
-        <h3>Cron Endpoint</h3>
-        <div class="code-line" id="cronUrlBox">Loading...</div>
-        <p class="hint" style="margin-top:8px;">
-          Hit this URL every 1–5 minutes via cron-job.org or your host scheduler.
-          All expired videos are deleted from Telegram and removed from <code>videochat</code>,
-          while each user gets at most <b>1</b> after-delete notification per cooldown window (default 60 min).
-        </p>
+    <div class="card">
+      <h3>🖼️ Album Auto-Check</h3>
+      <p class="hint" id="albumStatusBox">Checking...</p>
+      <div style="margin-top:12px;">
+        <button class="btn-secondary btn-sm" onclick="showTabByName('albums')">Open Album Checker →</button>
       </div>
     </div>
+  </section>
 
-    <!-- Settings -->
-    <div id="tab-settings" class="hidden">
-      <div class="card">
-        <h3>Bot Messages & Delivery Settings</h3>
-        <label>Normal /start Message (HTML supported)</label>
-        <textarea id="s_start_msg"></textarea>
-
-        <label>Normal /start Buttons (JSON array)</label>
-        <textarea id="s_start_buttons"></textarea>
-        <p class="hint">
-          Example: <code>[{"text":"Join Channel","url":"https://t.me/channel","row":0,"style":"primary"}]</code>
-          — Colors (<code>style</code>): <code>primary</code> (blue), <code>success</code> (green), <code>danger</code> (red), or omit for default.
-        </p>
-
-        <label>After-Delete Message (HTML supported)</label>
-        <textarea id="s_delete_msg"></textarea>
-
-        <label>After-Delete Buttons (JSON array, supports <code>style</code>)</label>
-        <textarea id="s_delete_buttons"></textarea>
-
-        <div class="row-3">
-          <div>
-            <label>Auto-Delete Delay (minutes)</label>
-            <input type="number" id="s_auto_delete_minutes" min="1" value="30" />
-          </div>
-          <div>
-            <label>Notification Cooldown (minutes)</label>
-            <input type="number" id="s_delete_alert_cooldown_minutes" min="0" value="60" />
-            <p class="hint">60 = max 1 alert/user/hour. 0 = every deletion.</p>
-          </div>
-          <div>
-            <label>Verify Button Color</label>
-            <select id="s_verify_button_style">
-              <option value="success">Green (success)</option>
-              <option value="primary">Blue (primary)</option>
-              <option value="danger">Red (danger)</option>
-              <option value="">Default</option>
-            </select>
-          </div>
+  <!-- Albums -->
+  <section id="tab-albums" class="tab-panel hidden">
+    <div class="card">
+      <h3>🔎 Album Checker — give 1 ID, see full album</h3>
+      <p class="hint">
+        One ID → bot checks album or single. Many IDs also work:
+        <code>501,502,503</code> or range <code>501-503</code>.
+      </p>
+      <div class="row-2">
+        <div>
+          <label>Channel ID</label>
+          <input type="text" id="a_channel_id" placeholder="-1001234567890 or @channel" />
         </div>
-
-        <div class="row-2">
-          <div>
-            <label>Send Mode</label>
-            <select id="s_send_mode">
-              <option value="copy">copy_message (attaches title_custom caption)</option>
-              <option value="forward">forward_message (separate caption text)</option>
-            </select>
-          </div>
-          <div style="display:flex; align-items:flex-end;">
-            <div style="margin-bottom:6px;">
-              <div class="check-row">
-                <input type="checkbox" id="s_protect_content" />
-                <label style="margin:0;">Protect content (disable forwarding/saving)</label>
-              </div>
-              <div class="check-row">
-                <input type="checkbox" id="s_notify_admin_new_user" />
-                <label style="margin:0;">Notify admins when a new user starts the bot</label>
-              </div>
-            </div>
-          </div>
+        <div>
+          <label>Message ID(s)</label>
+          <input type="text" id="a_message_ids" placeholder="502  or  501,502,503  or  501-503"
+                 onkeydown="if(event.key==='Enter')checkAlbum()" />
         </div>
-        <br />
-        <button onclick="saveSettings()">Save Settings</button>
       </div>
+      <br />
+      <button id="albumCheckBtn" onclick="checkAlbum()">Check Album</button>
+      <button class="btn-secondary hidden" id="copyAlbumIdsBtn" onclick="copyAlbumIds()">📋 Copy IDs JSON</button>
+      <div id="albumResult" style="margin-top:14px;"></div>
     </div>
 
-    <!-- Tasks -->
-    <div id="tab-tasks" class="hidden">
-      <div class="card">
-        <h3 id="taskFormTitle">Add Task</h3>
-        <input type="hidden" id="t_id" />
-        <div class="row-3">
-          <div>
-            <label>Task Name</label>
-            <input type="text" id="t_name" placeholder="Main Channel" />
-          </div>
-          <div>
-            <label>Type</label>
-            <select id="t_type">
-              <option value="channel">channel</option>
-              <option value="group">group</option>
-              <option value="custom">custom</option>
-            </select>
-          </div>
-          <div>
-            <label>Button Color</label>
-            <select id="t_button_style">
-              <option value="">Default</option>
-              <option value="primary">Blue (primary)</option>
-              <option value="success">Green (success)</option>
-              <option value="danger">Red (danger)</option>
-            </select>
-          </div>
-        </div>
-        <div class="row-2">
-          <div>
-            <label>URL</label>
-            <input type="text" id="t_url" placeholder="https://t.me/yourchannel" />
-          </div>
-          <div>
-            <label>Chat ID (for channel/group verify, e.g. -1001234567890 or @username)</label>
-            <input type="text" id="t_chat_id" placeholder="-1001234567890" />
-          </div>
-        </div>
-        <div class="check-row">
-          <input type="checkbox" id="t_is_active" checked />
-          <label style="margin:0;">Active</label>
-        </div>
-        <br />
-        <button onclick="saveTask()">Save Task</button>
-        <button class="btn-secondary hidden" id="t_cancel" onclick="resetTaskForm()">Cancel</button>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h3>💾 Known Albums (saved in MongoDB)</h3>
+        <button class="btn-secondary btn-sm" onclick="loadAlbums()">↻ Refresh</button>
+      </div>
+      <input type="text" id="album_search" placeholder="Filter by channel ID or message ID..."
+             style="max-width:340px;margin-top:10px;" oninput="renderAlbums()" />
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Channel</th><th>Items</th><th>Message IDs</th><th>Updated (UTC)</th></tr></thead>
+          <tbody id="albumsTable"></tbody>
+        </table>
+      </div>
+      <p class="hint">
+        New albums save here automatically when posted in a channel where the bot is admin.
+        Old albums are found + cached here when API_ID/API_HASH are set.
+      </p>
+    </div>
+  </section>
+
+  <!-- Settings -->
+  <section id="tab-settings" class="tab-panel hidden">
+    <div class="card">
+      <h3>Bot Messages &amp; Delivery Settings <span id="unsavedDot" class="unsaved-dot hidden">● unsaved</span></h3>
+      <label>Normal /start Message (HTML supported)</label>
+      <textarea id="s_start_msg" oninput="markUnsaved()"></textarea>
+
+      <label>Normal /start Buttons (JSON array)</label>
+      <textarea id="s_start_buttons" oninput="markUnsaved();renderButtonPreview()"></textarea>
+      <p class="hint">
+        Example: <code>[{"text":"Join Channel","url":"https://t.me/channel","row":0,"style":"primary"}]</code>
+        — Colors: <code>primary</code> blue, <code>success</code> green,
+        <code>danger</code> red, or omit for default.
+      </p>
+      <div class="preview-phone">
+        <div class="hint">Live button preview</div>
+        <div id="buttonPreview"></div>
       </div>
 
-      <div class="card">
-        <h3>Existing Tasks</h3>
+      <label>After-Delete Message (HTML supported)</label>
+      <textarea id="s_delete_msg" oninput="markUnsaved()"></textarea>
+
+      <label>After-Delete Buttons (JSON array, supports <code>style</code>)</label>
+      <textarea id="s_delete_buttons" oninput="markUnsaved()"></textarea>
+
+      <div class="row-3">
+        <div>
+          <label>Auto-Delete Delay (minutes)</label>
+          <input type="number" id="s_auto_delete_minutes" min="1" value="30" oninput="markUnsaved()" />
+        </div>
+        <div>
+          <label>Notification Cooldown (minutes)</label>
+          <input type="number" id="s_delete_alert_cooldown_minutes" min="0" value="60" oninput="markUnsaved()" />
+          <p class="hint">60 = max 1 alert/user/hour. 0 = every deletion.</p>
+        </div>
+        <div>
+          <label>Verify Button Color</label>
+          <select id="s_verify_button_style" onchange="markUnsaved()">
+            <option value="success">🟢 Green (success)</option>
+            <option value="primary">🔵 Blue (primary)</option>
+            <option value="danger">🔴 Red (danger)</option>
+            <option value="">⚪ Default</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row-2">
+        <div>
+          <label>Send Mode</label>
+          <select id="s_send_mode" onchange="markUnsaved()">
+            <option value="copy">copy (album stays album, title after)</option>
+            <option value="forward">forward (shows forwarded from)</option>
+          </select>
+        </div>
+        <div>
+          <div class="check-row">
+            <label class="switch"><input type="checkbox" id="s_album_auto_check" onchange="markUnsaved()" /><span class="slider"></span></label>
+            <label>🖼️ Album auto-check (1 ID → check full album)</label>
+          </div>
+          <div class="check-row">
+            <label class="switch"><input type="checkbox" id="s_protect_content" onchange="markUnsaved()" /><span class="slider"></span></label>
+            <label>Protect content (disable forwarding/saving)</label>
+          </div>
+          <div class="check-row">
+            <label class="switch"><input type="checkbox" id="s_notify_admin_new_user" onchange="markUnsaved()" /><span class="slider"></span></label>
+            <label>Notify admins when a new user starts</label>
+          </div>
+        </div>
+      </div>
+      <br />
+      <button id="saveSettingsBtn" onclick="saveSettings()">💾 Save Settings</button>
+    </div>
+  </section>
+
+  <!-- Tasks -->
+  <section id="tab-tasks" class="tab-panel hidden">
+    <div class="card">
+      <h3 id="taskFormTitle">Add Task</h3>
+      <input type="hidden" id="t_id" />
+      <div class="row-3">
+        <div><label>Task Name</label><input type="text" id="t_name" placeholder="Main Channel" /></div>
+        <div>
+          <label>Type</label>
+          <select id="t_type">
+            <option value="channel">channel</option>
+            <option value="group">group</option>
+            <option value="custom">custom</option>
+          </select>
+        </div>
+        <div>
+          <label>Button Color</label>
+          <select id="t_button_style">
+            <option value="">Default</option>
+            <option value="primary">🔵 Blue (primary)</option>
+            <option value="success">🟢 Green (success)</option>
+            <option value="danger">🔴 Red (danger)</option>
+          </select>
+        </div>
+      </div>
+      <div class="row-2">
+        <div><label>URL</label><input type="text" id="t_url" placeholder="https://t.me/yourchannel" /></div>
+        <div>
+          <label>Chat ID (verify, e.g. -1001234567890 or @username)</label>
+          <input type="text" id="t_chat_id" placeholder="-1001234567890" />
+        </div>
+      </div>
+      <div class="check-row">
+        <label class="switch"><input type="checkbox" id="t_is_active" checked /><span class="slider"></span></label>
+        <label>Active</label>
+      </div>
+      <br />
+      <button onclick="saveTask()">Save Task</button>
+      <button class="btn-secondary hidden" id="t_cancel" onclick="resetTaskForm()">Cancel</button>
+    </div>
+    <div class="card">
+      <h3>Existing Tasks</h3>
+      <div class="table-wrap">
         <table>
           <thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Color</th><th>Chat ID</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody id="tasksTable"></tbody>
         </table>
       </div>
     </div>
+  </section>
 
-    <!-- Users -->
-    <div id="tab-users" class="hidden">
-      <div class="card">
-        <div style="display:flex; gap:8px; margin-bottom:10px;">
-          <input type="text" id="u_search" placeholder="Search by UID or @username..." style="max-width:260px;" />
-          <button onclick="loadUsers()">Search</button>
-        </div>
+  <!-- Users -->
+  <section id="tab-users" class="tab-panel hidden">
+    <div class="card">
+      <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+        <input type="text" id="u_search" placeholder="Search by UID or @username..."
+               style="max-width:280px;" oninput="debounceLoadUsers()"
+               onkeydown="if(event.key==='Enter')loadUsers()" />
+        <button onclick="loadUsers()">Search</button>
+        <button class="btn-secondary" onclick="document.getElementById('u_search').value='';loadUsers()">Clear</button>
+      </div>
+      <div class="table-wrap">
         <table>
           <thead><tr><th>ID</th><th>UID</th><th>Username</th><th>Name</th><th>Joined</th><th>Status</th><th>Action</th></tr></thead>
           <tbody id="usersTable"></tbody>
         </table>
       </div>
     </div>
+  </section>
 
-    <!-- Video Queue -->
-    <div id="tab-videochat" class="hidden">
-      <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <h3>Pending Videos in <code>videochat</code></h3>
-          <button class="btn-secondary btn-sm" onclick="loadVideochat()">Refresh</button>
+  <!-- Video Queue -->
+  <section id="tab-videochat" class="tab-panel hidden">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <h3>Pending Videos/Albums in <code>videochat</code></h3>
+        <div style="display:flex;gap:12px;align-items:center;">
+          <div class="check-row" style="margin:0;">
+            <label class="switch"><input type="checkbox" id="vq_autorefresh" onchange="toggleQueueAutoRefresh()" /><span class="slider"></span></label>
+            <label>Auto-refresh 10s</label>
+          </div>
+          <button class="btn-secondary btn-sm" onclick="loadVideochat()">↻ Refresh</button>
         </div>
+      </div>
+      <div class="table-wrap">
         <table>
           <thead><tr><th>ID</th><th>User ID</th><th>Chat ID</th><th>Msg ID</th><th>Unique ID</th><th>Sent At (UTC)</th></tr></thead>
           <tbody id="videochatTable"></tbody>
         </table>
       </div>
     </div>
-  </div>
+  </section>
+</div>
 
-  <div id="toast" class="toast hidden"></div>
+<div id="toast" class="toast hidden"></div>
 
-  <script>
-    const TOKEN_KEY = "vh_admin_pwd";
-    let pwd = localStorage.getItem(TOKEN_KEY) || "";
+<script>
+const TOKEN_KEY = "vh_admin_pwd";
+let pwd = localStorage.getItem(TOKEN_KEY) || "";
+let currentTab = "dashboard";
+let cronUrl = "";
+let lastAlbumIds = [];
+let cachedTasks = [];
+let cachedAlbums = [];
+let queueTimer = null;
+let userSearchTimer = null;
+let progressTimer = null;
 
-    function toast(msg, isErr = false) {
-      const el = document.getElementById("toast");
-      el.textContent = msg;
-      el.style.background = isErr ? "#ef4444" : "#22c55e";
-      el.style.color = isErr ? "#fff" : "#052e16";
-      el.classList.remove("hidden");
-      setTimeout(() => el.classList.add("hidden"), 2500);
+const $ = id => document.getElementById(id);
+function esc(v){
+  return String(v ?? "").replace(/[&<>"']/g, c => ({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  }[c]));
+}
+function safeUrl(u){
+  const s = String(u || "").trim();
+  return /^https?:\/\//i.test(s) ? s : "#";
+}
+function fmtTime(v){ return String(v || "").slice(0,19).replace("T"," "); }
+
+function toast(msg, isErr = false){
+  const el = $("toast");
+  el.textContent = msg;
+  el.style.background = isErr ? "#ef4444" : "#22c55e";
+  el.style.color = isErr ? "#fff" : "#052e16";
+  el.classList.remove("hidden");
+  el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.add("hidden"), 3000);
+}
+function progressStart(){
+  const bar = $("progressBar");
+  bar.style.opacity = "1"; bar.style.width = "35%";
+  clearTimeout(progressTimer);
+  progressTimer = setTimeout(() => bar.style.width = "75%", 250);
+}
+function progressDone(){
+  const bar = $("progressBar");
+  bar.style.width = "100%";
+  setTimeout(() => { bar.style.opacity = "0"; bar.style.width = "0"; }, 300);
+  $("lastRefresh").textContent = "refreshed " + new Date().toLocaleTimeString();
+}
+
+async function api(path, opts = {}){
+  progressStart();
+  try{
+    opts.headers = Object.assign(
+      {"Content-Type":"application/json","X-Admin-Password":pwd}, opts.headers || {});
+    const res = await fetch(path, opts);
+    let data = {};
+    try{ data = await res.json(); }catch(e){}
+    if(res.status === 401){
+      showLogin("Invalid password.");
+      throw new Error("Unauthorized");
     }
-
-    async function api(path, opts = {}) {
-      opts.headers = Object.assign({
-        "Content-Type": "application/json",
-        "X-Admin-Password": pwd,
-      }, opts.headers || {});
-      const res = await fetch(path, opts);
-      if (res.status === 401) {
-        showLogin("Invalid password.");
-        throw new Error("Unauthorized");
-      }
-      return res.json();
+    if(!res.ok || data.ok === false){
+      throw new Error(data.error || ("Request failed: " + res.status));
     }
+    return data;
+  } finally { progressDone(); }
+}
 
-    function showLogin(err = "") {
-      document.getElementById("appView").classList.add("hidden");
-      document.getElementById("loginView").classList.remove("hidden");
-      document.getElementById("loginErr").textContent = err;
-    }
+function showLogin(err = ""){
+  $("appView").classList.add("hidden");
+  $("loginView").classList.remove("hidden");
+  $("loginErr").textContent = err;
+  if(err){
+    const box = $("loginView");
+    box.classList.remove("shake"); void box.offsetWidth; box.classList.add("shake");
+  }
+  setTimeout(() => $("loginPwd").focus(), 60);
+}
+async function doLogin(){
+  pwd = $("loginPwd").value.trim();
+  if(!pwd){ showLogin("Enter password first."); return; }
+  $("loginBtn").disabled = true;
+  $("loginBtn").innerHTML = '<span class="spinner"></span>Signing in...';
+  localStorage.setItem(TOKEN_KEY, pwd);
+  try{ await boot(); }
+  finally{
+    $("loginBtn").disabled = false;
+    $("loginBtn").textContent = "Sign In";
+  }
+}
+function logout(){
+  localStorage.removeItem(TOKEN_KEY);
+  pwd = "";
+  showLogin();
+  toast("Logged out");
+}
 
-    async function doLogin() {
-      pwd = document.getElementById("loginPwd").value.trim();
-      localStorage.setItem(TOKEN_KEY, pwd);
-      await boot();
+function showTab(name, btn){
+  currentTab = name;
+  ["dashboard","albums","settings","tasks","users","videochat"].forEach(t => {
+    const panel = $("tab-" + t);
+    panel.classList.toggle("hidden", t !== name);
+    if(t === name){
+      panel.style.animation = "none"; void panel.offsetWidth; panel.style.animation = "";
     }
+  });
+  document.querySelectorAll(".tab-btn").forEach(b =>
+    b.classList.toggle("active", b.dataset.tab === name));
+  ({dashboard:loadStats, albums:loadAlbums, settings:loadSettings,
+    tasks:loadTasks, users:loadUsers, videochat:loadVideochat}[name] || (()=>{}))()
+    .catch(e => { if(e.message !== "Unauthorized") toast(e.message, true); });
+}
+function showTabByName(name){ showTab(name, null); }
+function refreshCurrent(){ showTab(currentTab, null); }
 
-    function logout() {
-      localStorage.removeItem(TOKEN_KEY);
-      pwd = "";
-      showLogin();
-    }
+function countUp(el, target){
+  target = Number(target || 0);
+  const start = performance.now(), dur = 750;
+  function tick(now){
+    const p = Math.min(1, (now - start) / dur);
+    const eased = 1 - Math.pow(1 - p, 3);
+    el.textContent = Math.round(target * eased).toLocaleString();
+    if(p < 1) requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
 
-    function showTab(name, btn) {
-      ["dashboard", "settings", "tasks", "users", "videochat"].forEach(t => {
-        document.getElementById("tab-" + t).classList.toggle("hidden", t !== name);
-      });
-      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-      if (btn) btn.classList.add("active");
-      if (name === "dashboard") loadStats();
-      if (name === "settings") loadSettings();
-      if (name === "tasks") loadTasks();
-      if (name === "users") loadUsers();
-      if (name === "videochat") loadVideochat();
-    }
+async function loadStats(){
+  const data = await api("/api/admin/stats");
+  const s = data.stats || {};
+  cronUrl = data.cron_url || "";
+  $("cronUrlBox").textContent = cronUrl || "CRON_SECRET is not set in .env — cron disabled.";
+  $("albumStatusBox").innerHTML = data.pyrogram_album_check
+    ? '<span class="badge badge-ok">ON</span> Saved album map + Pyrogram old-album check both active. Give 1 ID, full album sends.'
+    : '<span class="badge badge-warning">PARTIAL</span> Saved album map active (new albums auto-save). Set <code>API_ID</code> + <code>API_HASH</code> in .env to also find old albums from 1 ID.';
+  const cards = [
+    ["👥","Total Users",s.total_users],
+    ["🚫","Blocked Users",s.blocked_users],
+    ["⏳","Pending videochat",s.pending_videos],
+    ["✅","Active Tasks",s.active_tasks],
+    ["🎬","videosdb Count",s.total_videos],
+    ["🖼️","Known Albums",s.known_albums],
+  ];
+  $("statsGrid").innerHTML = cards.map(c =>
+    '<div class="stat-box"><div class="stat-icon">' + c[0] + '</div>' +
+    '<div class="stat-label">' + c[1] + '</div>' +
+    '<div class="stat-val" data-count="' + Number(c[2] || 0) + '">0</div></div>'
+  ).join("");
+  document.querySelectorAll(".stat-val").forEach(el => countUp(el, el.dataset.count));
+}
 
-    async function loadStats() {
-      const data = await api("/api/admin/stats");
-      const s = data.stats;
-      document.getElementById("cronUrlBox").textContent = data.cron_url;
-      document.getElementById("statsGrid").innerHTML = `
-        <div class="stat-box"><div class="stat-label">Total Users</div><div class="stat-val">${s.total_users}</div></div>
-        <div class="stat-box"><div class="stat-label">Blocked Users</div><div class="stat-val">${s.blocked_users}</div></div>
-        <div class="stat-box"><div class="stat-label">Pending videochat</div><div class="stat-val">${s.pending_videos}</div></div>
-        <div class="stat-box"><div class="stat-label">Active Tasks</div><div class="stat-val">${s.active_tasks}</div></div>
-        <div class="stat-box"><div class="stat-label">videosdb Count</div><div class="stat-val">${s.total_videos}</div></div>
-      `;
-    }
+async function copyText(text, okMsg){
+  try{
+    await navigator.clipboard.writeText(text);
+    toast(okMsg);
+  }catch(e){
+    const ta = document.createElement("textarea");
+    ta.value = text; document.body.appendChild(ta);
+    ta.select(); document.execCommand("copy"); ta.remove();
+    toast(okMsg);
+  }
+}
+function copyCronUrl(){
+  if(!cronUrl){ toast("Cron URL not available. Set CRON_SECRET.", true); return; }
+  copyText(cronUrl, "Cron URL copied");
+}
 
-    async function loadSettings() {
-      const { settings: s } = await api("/api/admin/settings");
-      document.getElementById("s_start_msg").value = s.start_msg || "";
-      document.getElementById("s_start_buttons").value = JSON.stringify(s.start_buttons || [], null, 2);
-      document.getElementById("s_delete_msg").value = s.delete_msg || "";
-      document.getElementById("s_delete_buttons").value = JSON.stringify(s.delete_buttons || [], null, 2);
-      document.getElementById("s_auto_delete_minutes").value = s.auto_delete_minutes ?? 30;
-      document.getElementById("s_delete_alert_cooldown_minutes").value = s.delete_alert_cooldown_minutes ?? 60;
-      document.getElementById("s_verify_button_style").value = s.verify_button_style ?? "success";
-      document.getElementById("s_send_mode").value = s.send_mode || "copy";
-      document.getElementById("s_protect_content").checked = !!s.protect_content;
-      document.getElementById("s_notify_admin_new_user").checked = s.notify_admin_new_user !== false;
-    }
+/* Albums */
+async function checkAlbum(){
+  const channel_id = $("a_channel_id").value.trim();
+  const message_ids = $("a_message_ids").value.trim();
+  if(!channel_id || !message_ids){
+    toast("Give channel ID + message ID first.", true); return;
+  }
+  const btn = $("albumCheckBtn");
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>Checking album...';
+  $("albumResult").innerHTML = '<span class="spinner"></span>Checking: album or single?';
+  try{
+    const r = await api("/api/admin/album/check", {
+      method:"POST",
+      body:JSON.stringify({channel_id, message_ids})
+    });
+    lastAlbumIds = r.message_ids || [];
+    $("copyAlbumIdsBtn").classList.toggle("hidden", !lastAlbumIds.length);
+    const badge = r.is_album
+      ? '<span class="badge badge-ok">🖼️ ALBUM — ' + r.count + ' items</span>'
+      : '<span class="badge badge-warning">🎬 SINGLE — not an album</span>';
+    const chips = lastAlbumIds.map((id,i) =>
+      '<span class="chip" style="animation-delay:' + (i*0.06) + 's">' + esc(id) + '</span>'
+    ).join("");
+    $("albumResult").innerHTML =
+      badge +
+      '<div class="chips">' + chips + '</div>' +
+      '<div class="code-line">channel_video_msg_ids: ' + esc(JSON.stringify(lastAlbumIds)) + '</div>' +
+      (r.is_album
+        ? '<p class="hint">Use any one of these IDs in videosdb — full album will send.</p>'
+        : '<p class="hint">Only this message will send. If it is an old album, set API_ID/API_HASH in .env and check again.</p>');
+    loadAlbums().catch(()=>{});
+  }catch(e){
+    $("albumResult").innerHTML = '<span class="badge badge-off">Error</span> ' + esc(e.message);
+    toast(e.message, true);
+  }finally{
+    btn.disabled = false;
+    btn.textContent = "Check Album";
+  }
+}
+function copyAlbumIds(){
+  copyText(JSON.stringify(lastAlbumIds), "Album IDs JSON copied");
+}
+async function loadAlbums(){
+  const data = await api("/api/admin/albums");
+  cachedAlbums = data.albums || [];
+  renderAlbums();
+}
+function renderAlbums(){
+  const q = ($("album_search").value || "").trim().toLowerCase();
+  const rows = cachedAlbums.filter(a =>
+    !q || String(a.channel_id).toLowerCase().includes(q) ||
+    (a.message_ids || []).join(",").includes(q));
+  $("albumsTable").innerHTML = rows.length ? rows.map((a,i) =>
+    '<tr style="animation-delay:' + Math.min(i*0.03,0.4) + 's">' +
+    '<td>' + esc(a.channel_id) + '</td>' +
+    '<td><span class="badge badge-primary">' + (a.message_ids || []).length + '</span></td>' +
+    '<td><div class="chips" style="margin:0">' +
+      (a.message_ids || []).map(id => '<span class="chip">' + esc(id) + '</span>').join("") +
+    '</div></td>' +
+    '<td>' + esc(fmtTime(a.updated_at)) + '</td></tr>'
+  ).join("") : '<tr><td colspan="4" class="empty">No saved albums yet.<br>Post an album in a channel where the bot is admin, or use Album Checker above.</td></tr>';
+}
 
-    async function saveSettings() {
-      let startBtns = [], delBtns = [];
-      try {
-        startBtns = JSON.parse(document.getElementById("s_start_buttons").value || "[]");
-        delBtns = JSON.parse(document.getElementById("s_delete_buttons").value || "[]");
-      } catch (e) {
-        toast("Invalid buttons JSON!", true);
-        return;
-      }
-      await api("/api/admin/settings", {
-        method: "POST",
-        body: JSON.stringify({
-          start_msg: document.getElementById("s_start_msg").value,
-          start_buttons: startBtns,
-          delete_msg: document.getElementById("s_delete_msg").value,
-          delete_buttons: delBtns,
-          auto_delete_minutes: Number(document.getElementById("s_auto_delete_minutes").value || 30),
-          delete_alert_cooldown_minutes: Number(document.getElementById("s_delete_alert_cooldown_minutes").value ?? 60),
-          verify_button_style: document.getElementById("s_verify_button_style").value,
-          send_mode: document.getElementById("s_send_mode").value,
-          protect_content: document.getElementById("s_protect_content").checked,
-          notify_admin_new_user: document.getElementById("s_notify_admin_new_user").checked,
-        }),
-      });
-      toast("Settings saved");
-    }
+/* Settings */
+function markUnsaved(){ $("unsavedDot").classList.remove("hidden"); }
+function renderButtonPreview(){
+  let btns = [];
+  try{ btns = JSON.parse($("s_start_buttons").value || "[]"); }catch(e){
+    $("buttonPreview").innerHTML = '<span class="badge badge-off">Invalid JSON</span>';
+    return;
+  }
+  if(!Array.isArray(btns) || !btns.length){
+    $("buttonPreview").innerHTML = '<p class="hint">No buttons</p>'; return;
+  }
+  $("buttonPreview").innerHTML = btns.filter(b => b && b.text).map(b =>
+    '<span class="preview-btn ' + esc(b.style || "") + '">' + esc(b.text) + '</span>'
+  ).join("");
+}
+async function loadSettings(){
+  const data = await api("/api/admin/settings");
+  const s = data.settings || {};
+  $("s_start_msg").value = s.start_msg || "";
+  $("s_start_buttons").value = JSON.stringify(s.start_buttons || [], null, 2);
+  $("s_delete_msg").value = s.delete_msg || "";
+  $("s_delete_buttons").value = JSON.stringify(s.delete_buttons || [], null, 2);
+  $("s_auto_delete_minutes").value = s.auto_delete_minutes ?? 30;
+  $("s_delete_alert_cooldown_minutes").value = s.delete_alert_cooldown_minutes ?? 60;
+  $("s_verify_button_style").value = s.verify_button_style ?? "success";
+  $("s_send_mode").value = s.send_mode || "copy";
+  $("s_album_auto_check").checked = s.album_auto_check !== false;
+  $("s_protect_content").checked = !!s.protect_content;
+  $("s_notify_admin_new_user").checked = s.notify_admin_new_user !== false;
+  $("unsavedDot").classList.add("hidden");
+  renderButtonPreview();
+}
+async function saveSettings(){
+  let startBtns = [], delBtns = [];
+  try{
+    startBtns = JSON.parse($("s_start_buttons").value || "[]");
+    delBtns = JSON.parse($("s_delete_buttons").value || "[]");
+  }catch(e){ toast("Invalid buttons JSON!", true); return; }
+  const btn = $("saveSettingsBtn");
+  btn.disabled = true; btn.textContent = "Saving...";
+  try{
+    await api("/api/admin/settings", {
+      method:"POST",
+      body:JSON.stringify({
+        start_msg:$("s_start_msg").value,
+        start_buttons:startBtns,
+        delete_msg:$("s_delete_msg").value,
+        delete_buttons:delBtns,
+        auto_delete_minutes:Number($("s_auto_delete_minutes").value || 30),
+        delete_alert_cooldown_minutes:Number($("s_delete_alert_cooldown_minutes").value ?? 60),
+        verify_button_style:$("s_verify_button_style").value,
+        send_mode:$("s_send_mode").value,
+        album_auto_check:$("s_album_auto_check").checked,
+        protect_content:$("s_protect_content").checked,
+        notify_admin_new_user:$("s_notify_admin_new_user").checked
+      })
+    });
+    $("unsavedDot").classList.add("hidden");
+    toast("✅ Settings saved");
+  }catch(e){ toast(e.message, true); }
+  finally{ btn.disabled = false; btn.textContent = "💾 Save Settings"; }
+}
 
-    function styleBadge(style) {
-      if (!style) return `<span class="badge" style="background:var(--surface2);color:var(--muted);">default</span>`;
-      return `<span class="badge badge-${style}">${style}</span>`;
-    }
+/* Tasks */
+function styleBadge(style){
+  if(!style) return '<span class="badge" style="background:var(--surface2);color:var(--muted);">default</span>';
+  return '<span class="badge badge-' + esc(style) + '">' + esc(style) + '</span>';
+}
+async function loadTasks(){
+  const data = await api("/api/admin/tasks");
+  cachedTasks = data.tasks || [];
+  $("tasksTable").innerHTML = cachedTasks.length ? cachedTasks.map((t,i) =>
+    '<tr style="animation-delay:' + Math.min(i*0.03,0.4) + 's">' +
+    '<td>' + esc(t.id) + '</td>' +
+    '<td><a href="' + esc(safeUrl(t.url)) + '" target="_blank" rel="noopener">' + esc(t.name) + '</a></td>' +
+    '<td>' + esc(t.type) + '</td><td>' + styleBadge(t.button_style) + '</td>' +
+    '<td>' + esc(t.chat_id || "-") + '</td>' +
+    '<td><span class="badge ' + (t.is_active ? "badge-ok" : "badge-off") + '">' +
+      (t.is_active ? "Active" : "Off") + '</span></td>' +
+    '<td><button class="btn-secondary btn-sm" onclick="editTask(' + Number(t.id) + ')">Edit</button> ' +
+    '<button class="btn-danger btn-sm" onclick="deleteTask(' + Number(t.id) + ')">Delete</button></td></tr>'
+  ).join("") : '<tr><td colspan="7" class="empty">No tasks yet. Add your first join task above.</td></tr>';
+}
+function editTask(id){
+  const t = cachedTasks.find(x => x.id === id);
+  if(!t) return;
+  $("taskFormTitle").textContent = "Edit Task #" + id;
+  $("t_id").value = t.id; $("t_name").value = t.name || "";
+  $("t_type").value = t.type || "channel";
+  $("t_button_style").value = t.button_style || "";
+  $("t_url").value = t.url || ""; $("t_chat_id").value = t.chat_id || "";
+  $("t_is_active").checked = !!t.is_active;
+  $("t_cancel").classList.remove("hidden");
+  window.scrollTo({top:0, behavior:"smooth"});
+}
+function resetTaskForm(){
+  $("taskFormTitle").textContent = "Add Task";
+  ["t_id","t_name","t_url","t_chat_id"].forEach(id => $(id).value = "");
+  $("t_type").value = "channel"; $("t_button_style").value = "";
+  $("t_is_active").checked = true;
+  $("t_cancel").classList.add("hidden");
+}
+async function saveTask(){
+  const id = $("t_id").value;
+  const body = JSON.stringify({
+    name:$("t_name").value, type:$("t_type").value,
+    button_style:$("t_button_style").value, url:$("t_url").value,
+    chat_id:$("t_chat_id").value, is_active:$("t_is_active").checked
+  });
+  try{
+    if(id){ await api("/api/admin/tasks/" + id, {method:"PUT", body}); toast("Task updated"); }
+    else{ await api("/api/admin/tasks", {method:"POST", body}); toast("Task created"); }
+    resetTaskForm(); loadTasks();
+  }catch(e){ toast(e.message, true); }
+}
+async function deleteTask(id){
+  if(!confirm("Delete task #" + id + "?")) return;
+  try{
+    await api("/api/admin/tasks/" + id, {method:"DELETE"});
+    toast("Task deleted"); loadTasks();
+  }catch(e){ toast(e.message, true); }
+}
 
-    let cachedTasks = [];
-    async function loadTasks() {
-      const { tasks } = await api("/api/admin/tasks");
-      cachedTasks = tasks;
-      document.getElementById("tasksTable").innerHTML = tasks.map(t => `
-        <tr>
-          <td>${t.id}</td>
-          <td><a href="${t.url}" target="_blank" style="color:var(--accent);">${t.name}</a></td>
-          <td>${t.type}</td>
-          <td>${styleBadge(t.button_style)}</td>
-          <td>${t.chat_id || "-"}</td>
-          <td><span class="badge ${t.is_active ? 'badge-ok' : 'badge-off'}">${t.is_active ? 'Active' : 'Off'}</span></td>
-          <td>
-            <button class="btn-secondary btn-sm" onclick="editTask(${t.id})">Edit</button>
-            <button class="btn-danger btn-sm" onclick="deleteTask(${t.id})">Delete</button>
-          </td>
-        </tr>
-      `).join("");
-    }
+/* Users */
+function debounceLoadUsers(){
+  clearTimeout(userSearchTimer);
+  userSearchTimer = setTimeout(() => loadUsers().catch(e => toast(e.message,true)), 450);
+}
+async function loadUsers(){
+  const q = $("u_search").value.trim();
+  const data = await api("/api/admin/users?search=" + encodeURIComponent(q));
+  const users = data.users || [];
+  $("usersTable").innerHTML = users.length ? users.map((u,i) =>
+    '<tr style="animation-delay:' + Math.min(i*0.025,0.4) + 's">' +
+    '<td>' + esc(u.id) + '</td><td>' + esc(u.uid) + '</td>' +
+    '<td>' + (u.username
+      ? '<a href="https://t.me/' + encodeURIComponent(u.username) + '" target="_blank" rel="noopener">@' + esc(u.username) + '</a>'
+      : "-") + '</td>' +
+    '<td>' + esc(u.full_name || "-") + '</td>' +
+    '<td>' + esc(fmtTime(u.timestamp)) + '</td>' +
+    '<td><span class="badge ' + (u.is_blocked ? "badge-off" : "badge-ok") + '">' +
+      (u.is_blocked ? "Blocked" : "Active") + '</span></td>' +
+    '<td><button class="btn-sm ' + (u.is_blocked ? "btn-secondary" : "btn-danger") +
+      '" onclick="toggleBlock(' + Number(u.uid) + ',' + (!u.is_blocked) + ')">' +
+      (u.is_blocked ? "Unblock" : "Block") + '</button></td></tr>'
+  ).join("") : '<tr><td colspan="7" class="empty">No users found.</td></tr>';
+}
+async function toggleBlock(uid, blocked){
+  try{
+    await api("/api/admin/users/" + uid + "/block", {
+      method:"POST", body:JSON.stringify({is_blocked:blocked})
+    });
+    toast(blocked ? "User blocked" : "User unblocked");
+    loadUsers();
+  }catch(e){ toast(e.message, true); }
+}
 
-    function editTask(id) {
-      const t = cachedTasks.find(x => x.id === id);
-      if (!t) return;
-      document.getElementById("taskFormTitle").textContent = "Edit Task #" + id;
-      document.getElementById("t_id").value = t.id;
-      document.getElementById("t_name").value = t.name;
-      document.getElementById("t_type").value = t.type;
-      document.getElementById("t_button_style").value = t.button_style || "";
-      document.getElementById("t_url").value = t.url;
-      document.getElementById("t_chat_id").value = t.chat_id || "";
-      document.getElementById("t_is_active").checked = !!t.is_active;
-      document.getElementById("t_cancel").classList.remove("hidden");
-    }
+/* Video queue */
+async function loadVideochat(){
+  const data = await api("/api/admin/videochat");
+  const rows = data.videochat || [];
+  $("videochatTable").innerHTML = rows.length ? rows.map((v,i) =>
+    '<tr style="animation-delay:' + Math.min(i*0.025,0.4) + 's">' +
+    '<td>' + esc(v.id) + '</td><td>' + esc(v.user_id) + '</td>' +
+    '<td>' + esc(v.chat_id) + '</td><td>' + esc(v.message_id) + '</td>' +
+    '<td><code>' + esc(v.unique_id) + '</code></td>' +
+    '<td>' + esc(fmtTime(v.timestamp)) + '</td></tr>'
+  ).join("") : '<tr><td colspan="6" class="empty">Queue empty — nothing waiting for auto-delete. 🎉</td></tr>';
+}
+function toggleQueueAutoRefresh(){
+  clearInterval(queueTimer);
+  if($("vq_autorefresh").checked){
+    queueTimer = setInterval(() => {
+      if(currentTab === "videochat") loadVideochat().catch(()=>{});
+    }, 10000);
+    toast("Auto-refresh ON (10s)");
+  }else toast("Auto-refresh OFF");
+}
 
-    function resetTaskForm() {
-      document.getElementById("taskFormTitle").textContent = "Add Task";
-      document.getElementById("t_id").value = "";
-      document.getElementById("t_name").value = "";
-      document.getElementById("t_type").value = "channel";
-      document.getElementById("t_button_style").value = "";
-      document.getElementById("t_url").value = "";
-      document.getElementById("t_chat_id").value = "";
-      document.getElementById("t_is_active").checked = true;
-      document.getElementById("t_cancel").classList.add("hidden");
-    }
+async function runCronNow(btn){
+  if(btn){ btn.disabled = true; }
+  try{
+    const res = await api("/api/admin/cron/run", {method:"POST"});
+    toast("Cron done: " + res.deleted + " deleted, " + res.notifications_sent + " alerted");
+    if(currentTab === "dashboard") loadStats();
+    if(currentTab === "videochat") loadVideochat();
+  }catch(e){ toast(e.message, true); }
+  finally{ if(btn) btn.disabled = false; }
+}
 
-    async function saveTask() {
-      const id = document.getElementById("t_id").value;
-      const body = JSON.stringify({
-        name: document.getElementById("t_name").value,
-        type: document.getElementById("t_type").value,
-        button_style: document.getElementById("t_button_style").value,
-        url: document.getElementById("t_url").value,
-        chat_id: document.getElementById("t_chat_id").value,
-        is_active: document.getElementById("t_is_active").checked,
-      });
-      if (id) {
-        await api("/api/admin/tasks/" + id, { method: "PUT", body });
-        toast("Task updated");
-      } else {
-        await api("/api/admin/tasks", { method: "POST", body });
-        toast("Task created");
-      }
-      resetTaskForm();
-      loadTasks();
-    }
-
-    async function deleteTask(id) {
-      if (!confirm("Delete task #" + id + "?")) return;
-      await api("/api/admin/tasks/" + id, { method: "DELETE" });
-      toast("Task deleted");
-      loadTasks();
-    }
-
-    async function loadUsers() {
-      const q = document.getElementById("u_search").value.trim();
-      const { users } = await api("/api/admin/users?search=" + encodeURIComponent(q));
-      document.getElementById("usersTable").innerHTML = users.map(u => `
-        <tr>
-          <td>${u.id}</td>
-          <td>${u.uid}</td>
-          <td>${u.username ? `<a href="https://t.me/${u.username}" target="_blank" style="color:var(--accent);">@${u.username}</a>` : "-"}</td>
-          <td>${u.full_name || "-"}</td>
-          <td>${(u.timestamp || "").slice(0, 19).replace("T", " ")}</td>
-          <td><span class="badge ${u.is_blocked ? 'badge-off' : 'badge-ok'}">${u.is_blocked ? 'Blocked' : 'Active'}</span></td>
-          <td>
-            <button class="btn-sm ${u.is_blocked ? 'btn-secondary' : 'btn-danger'}"
-              onclick="toggleBlock(${u.uid}, ${!u.is_blocked})">
-              ${u.is_blocked ? 'Unblock' : 'Block'}
-            </button>
-          </td>
-        </tr>
-      `).join("");
-    }
-
-    async function toggleBlock(uid, blocked) {
-      await api(`/api/admin/users/${uid}/block`, {
-        method: "POST",
-        body: JSON.stringify({ is_blocked: blocked }),
-      });
-      toast(blocked ? "User blocked" : "User unblocked");
-      loadUsers();
-    }
-
-    async function loadVideochat() {
-      const { videochat } = await api("/api/admin/videochat");
-      document.getElementById("videochatTable").innerHTML = videochat.map(v => `
-        <tr>
-          <td>${v.id}</td>
-          <td>${v.user_id}</td>
-          <td>${v.chat_id}</td>
-          <td>${v.message_id}</td>
-          <td>${v.unique_id}</td>
-          <td>${(v.timestamp || "").slice(0, 19).replace("T", " ")}</td>
-        </tr>
-      `).join("");
-    }
-
-    async function runCronNow() {
-      const res = await api("/api/admin/cron/run", { method: "POST" });
-      toast(`Cron done: ${res.deleted} deleted, ${res.notifications_sent} alerted`);
-      loadStats();
-      if (!document.getElementById("tab-videochat").classList.contains("hidden")) {
-        loadVideochat();
-      }
-    }
-
-    async function boot() {
-      if (!pwd) {
-        showLogin();
-        return;
-      }
-      try {
-        await loadStats();
-        document.getElementById("loginView").classList.add("hidden");
-        document.getElementById("appView").classList.remove("hidden");
-      } catch (e) {}
-    }
-    boot();
-  </script>
+async function boot(){
+  if(!pwd){ showLogin(); return; }
+  try{
+    await loadStats();
+    $("loginView").classList.add("hidden");
+    $("appView").classList.remove("hidden");
+    $("liveText").textContent = "Connected";
+  }catch(e){
+    if(e.message !== "Unauthorized") showLogin(e.message);
+  }
+}
+boot();
+</script>
 </body>
 </html>

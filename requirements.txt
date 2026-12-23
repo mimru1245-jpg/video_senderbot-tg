@@ -1,4 +1,5 @@
-aiogram>=3.25.0
-aiohttp>=3.10.0
-pymongo>=4.9.0
-python-dotenv>=1.0.1
+aiogram>=3.25.0,<4
+aiohttp>=3.10
+pymongo>=4.10
+python-dotenv>=1.0
+pyrogram>=2.0.106

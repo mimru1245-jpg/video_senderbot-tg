@@ -1,34 +1,48 @@
-# videohubdbbot
+# videohubdbbot — album + multiple ID version
 
-Telegram video distribution bot with task verification, `videosdb` lookup (`channel_id`, `channel_video_msg_id`, `title_custom`), button colors (`primary` / `success` / `danger`), 30-minute auto-delete cron (deleting expired rows from `videochat`), 1-hour per-user delete alert cooldown, new-user admin notifications, and a built-in web admin panel.
+## What changed
+- **Select many IDs:** a `videosdb` record can select multiple message IDs.
+- **Select one ID:** the bot always checks whether that message is part of
+  a Telegram media group (album). Album → whole album is sent.
+  Not album → single message is sent, same as before.
+- Every sent album item is tracked, so auto-delete removes the full album.
 
-## Collections
-- `videosdb` *(existing, read-only)*: reads `unique_id`, `channel_id`, `channel_video_msg_id`, `title_custom` (fallback `title`)
-- `videohubdbbot_users`: `id`, `uid`, `username`, `full_name`, `is_blocked`, `timestamp`, `last_delete_alert_at`
-- `videochat`: `id`, `user_id`, `chat_id`, `message_id`, `unique_id`, `timestamp` *(row is deleted when cron removes the video)*
-- `task`: `id`, `name`, `url`, `type` (`channel` / `group` / `custom`), `chat_id`, `button_style`, `is_active`
-- `videohubdbbot_settings`: start/delete messages & buttons (with colors), `auto_delete_minutes` (`30`), `delete_alert_cooldown_minutes` (`60`), `verify_button_style`, `protect_content`, `send_mode`, `notify_admin_new_user`
+## How to select IDs in videosdb
+Any one of these formats works:
 
-## Deploy on Render
-1. Push this folder to a GitHub repo (`.gitignore` excludes `.env`).
-2. On Render, create a **New Web Service** from the repo (or use **Blueprint** to load `render.yaml`).
-   - **Build Command:** `pip install -r requirements.txt`
-   - **Start Command:** `python bot.py`
-   - **Health Check Path:** `/`
-3. Add Environment Variables: `BOT_TOKEN`, `MONGODB_URI`, `MONGODB_DB`, `CRON_SECRET`, `ADMIN_PASSWORD`, `ADMIN_IDS`.
-   - `BASE_URL` is auto-detected from Render's `RENDER_EXTERNAL_URL`.
-4. After deploy, set an external cron (e.g. cron-job.org every 1–5 min) to hit:
-   `https://<your-render-app>.onrender.com/api/cron?key=<CRON_SECRET>`
+```json
+{ "unique_id": "abc1", "channel_id": -1001234567890, "channel_video_msg_id": 501 }
+{ "unique_id": "abc2", "channel_id": -1001234567890, "channel_video_msg_ids": [501, 502, 503] }
+{ "unique_id": "abc3", "channel_id": -1001234567890, "channel_video_msg_ids": "501,502,503" }
+{ "unique_id": "abc4", "channel_id": -1001234567890, "channel_video_msg_ids": "501-503" }
+```
 
-## Local Run (Windows PowerShell)
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+- `abc1`: one ID → album auto-check runs.
+- `abc2/abc3/abc4`: many IDs → sent together as one album/group.
+
+## Album auto-check: how it knows
+1. **New albums (no extra setup):** make this bot **admin in the channel**.
+   When an album is posted, the bot saves all its message IDs in MongoDB
+   (`videohubdbbot_albums`). After that, any one ID from that album
+   sends the full album.
+2. **Old albums (posted before the bot was admin):** set `API_ID` and
+   `API_HASH` in `.env` (from https://my.telegram.org). The bot then asks
+   Telegram via Pyrogram `get_media_group` and caches the result.
+   Without API_ID/API_HASH, an unknown old album sends only the one ID.
+
+Turn the check off anytime in admin settings: `"album_auto_check": false`.
+
+## Run
+```bash
 pip install -r requirements.txt
-Copy-Item .env.example .env
+cp .env.example .env   # fill real values, never share this file
 python bot.py
 ```
 
-## Notes
-- Make the bot an **administrator** in every `channel` / `group` added under **Tasks**.
-- Start a chat with the bot from every account in `ADMIN_IDS` so Telegram allows new-user notifications to be delivered.
+- `BASE_URL` must be your public HTTPS URL (Render etc.) for the webhook.
+- Auto-delete: call `GET /api/cron?key=YOUR_CRON_SECRET` every 1 minute
+  from cron-job.org or similar.
+- Admin panel: `BASE_URL/admin` with `ADMIN_PASSWORD`. Animated dashboard,
+  Albums tab with Album Checker (1 ID → full album) + saved albums list,
+  settings with album auto-check toggle and live button preview,
+  tasks, users, and video queue with auto-refresh.

@@ -78,7 +78,14 @@ class Database:
     async def init_indexes(self) -> None:
         await self.users.create_index("uid", unique=True)
         await self.videochat.create_index("timestamp")
+        await self.videochat.create_index(
+            [("timestamp", 1), ("next_retry_at", 1)]
+        )
         await self.videochat.create_index("user_id")
+        await self.videochat.create_index([("user_id", 1), ("unique_id", 1)])
+        await self.videochat.create_index(
+            [("user_id", 1), ("source_channel_id", 1), ("source_message_ids", 1)]
+        )
         await self.tasks.create_index("id", unique=True)
         await self.albums.create_index([("channel_id", 1), ("message_ids", 1)])
         await self.albums.create_index(
@@ -332,7 +339,13 @@ class Database:
 
     # ---- Sent videos queue (videochat - row deleted on expiry) ----
     async def add_videochat(
-        self, user_id: int, chat_id: int, message_id: int, unique_id: str
+        self,
+        user_id: int,
+        chat_id: int,
+        message_id: int,
+        unique_id: str,
+        source_channel_id: Any = None,
+        source_message_ids: Optional[List[int]] = None,
     ) -> Dict[str, Any]:
         new_id = await self.next_id("videochat")
         doc = {
@@ -341,23 +354,115 @@ class Database:
             "chat_id": int(chat_id),
             "message_id": int(message_id),
             "unique_id": str(unique_id),
+            # Source media identity, so the same media cannot be sent
+            # to the same user again (even via a different unique_id
+            # pointing at the same channel message) until this row is
+            # auto-deleted from the chat.
+            "source_channel_id": (
+                str(source_channel_id) if source_channel_id is not None else None
+            ),
+            "source_message_ids": [int(i) for i in (source_message_ids or [])],
             "timestamp": datetime.now(timezone.utc),
+            "attempts": 0,
         }
         await self.videochat.insert_one(doc)
         return doc
 
+    async def get_pending_videochat(
+        self,
+        user_id: int,
+        unique_id: str,
+        source_channel_id: Any = None,
+        source_message_ids: Optional[List[int]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Oldest not-yet-deleted copy of this media for this user.
+
+        A row exists from the moment the media is sent until
+        auto-delete removes it from the chat (or it is confirmed
+        gone / blocked / too old), so a row here means: do not send
+        the same media to this user again yet.
+        """
+        conditions: List[Dict[str, Any]] = [{"unique_id": str(unique_id)}]
+        if source_channel_id is not None and source_message_ids:
+            conditions.append(
+                {
+                    "source_channel_id": str(source_channel_id),
+                    "source_message_ids": {
+                        "$in": [int(i) for i in source_message_ids]
+                    },
+                }
+            )
+        cursor = (
+            self.videochat.find(
+                {"user_id": int(user_id), "$or": conditions}
+            )
+            .sort("timestamp", 1)
+            .limit(1)
+        )
+        async for doc in cursor:
+            return doc
+        return None
+
+    @staticmethod
+    def _expired_query(
+        cutoff: datetime, now: Optional[datetime] = None
+    ) -> Dict[str, Any]:
+        """Expired rows that are due now (retry backoff respected)."""
+        now = now or datetime.now(timezone.utc)
+        return {
+            "timestamp": {"$lte": cutoff},
+            "$or": [
+                {"next_retry_at": {"$exists": False}},
+                {"next_retry_at": None},
+                {"next_retry_at": {"$lte": now}},
+            ],
+        }
+
     async def get_expired_videochat(
-        self, cutoff: datetime, limit: int = 500
+        self,
+        cutoff: datetime,
+        limit: int = 1000,
+        now: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
         cursor = (
-            self.videochat.find({"timestamp": {"$lte": cutoff}})
+            self.videochat.find(self._expired_query(cutoff, now))
             .sort("timestamp", 1)
             .limit(limit)
         )
         return [doc async for doc in cursor]
 
+    async def count_expired_videochat(
+        self, cutoff: datetime, now: Optional[datetime] = None
+    ) -> int:
+        return await self.videochat.count_documents(
+            self._expired_query(cutoff, now)
+        )
+
     async def delete_videochat_by_id(self, doc_id: Any) -> None:
         await self.videochat.delete_one({"_id": doc_id})
+
+    async def delete_videochat_by_ids(self, doc_ids: List[Any]) -> None:
+        if doc_ids:
+            await self.videochat.delete_many({"_id": {"$in": list(doc_ids)}})
+
+    async def mark_videochat_retry(
+        self,
+        doc_id: Any,
+        attempts: int,
+        next_retry_at: datetime,
+        error: str,
+    ) -> None:
+        """Keep the row and retry later (transient delete failure)."""
+        await self.videochat.update_one(
+            {"_id": doc_id},
+            {
+                "$set": {
+                    "attempts": int(attempts),
+                    "next_retry_at": next_retry_at,
+                    "last_error": str(error)[:300],
+                }
+            },
+        )
 
     async def list_videochat(self, limit: int = 100) -> List[Dict[str, Any]]:
         cursor = self.videochat.find({}).sort("timestamp", -1).limit(limit)

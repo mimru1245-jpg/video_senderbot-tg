@@ -64,6 +64,14 @@ ADMIN_IDS = {
     if x.strip().lstrip("-").isdigit()
 }
 PORT = int(os.getenv("PORT", "8080"))
+# Built-in auto-delete loop interval; 0 disables it (external
+# cron only). External /api/cron still works either way.
+try:
+    AUTO_DELETE_INTERVAL_SECONDS = int(
+        os.getenv("AUTO_DELETE_INTERVAL_SECONDS", "60")
+    )
+except ValueError:
+    AUTO_DELETE_INTERVAL_SECONDS = 60
 BASE_URL = (
     os.getenv("BASE_URL") or os.getenv("RENDER_EXTERNAL_URL") or f"http://localhost:{PORT}"
 ).rstrip("/")
@@ -410,10 +418,14 @@ async def check_incomplete_tasks(user_id: int) -> List[Dict[str, Any]]:
     return missing
 
 
-async def deliver_video(
+async def _deliver_video_locked(
     user_id: int, chat_id: int, unique_id: str
 ) -> Tuple[bool, str]:
-    """Send the selected message(s). One ID is album-checked first."""
+    """Send the selected message(s). One ID is album-checked first.
+
+    Called only through deliver_video(), which holds the per
+    user+media lock so double taps cannot send duplicates.
+    """
     video = await db.get_video_by_unique_id(unique_id)
     if not video:
         return False, "Video not found or expired link."
@@ -437,6 +449,41 @@ async def deliver_video(
     message_ids, is_album = await resolve_message_ids(
         channel_id, selected_ids, album_auto_check=album_auto_check
     )
+
+    # Rate limit: same media is not sent to the same user again
+    # until the previous copy is auto-deleted from their chat.
+    # A videochat row exists for exactly that window, so a pending
+    # row (same unique_id, or same source channel message via a
+    # different unique_id) blocks the resend.
+    pending = await db.get_pending_videochat(
+        user_id,
+        unique_id,
+        source_channel_id=channel_id,
+        source_message_ids=selected_ids,
+    )
+    if pending:
+        delay_minutes = int(settings.get("auto_delete_minutes", 30))
+        sent_at = _doc_time(pending)
+        if sent_at:
+            delete_at = sent_at + timedelta(minutes=delay_minutes)
+            remaining = (
+                delete_at - datetime.now(timezone.utc)
+            ).total_seconds()
+        else:
+            remaining = delay_minutes * 60
+        if remaining > 60:
+            wait_text = f"about {int(remaining // 60) + 1} minutes"
+        elif remaining > 0:
+            wait_text = "about 1 minute"
+        else:
+            wait_text = "a moment (deleting now)"
+        return False, (
+            "⏳ <b>This video is already in your chat above.</b>\n"
+            "The same video will not be sent again until it is "
+            f"auto-deleted (wait {wait_text}).\n"
+            "Please watch it from above, then open the link again "
+            "after it is deleted."
+        )
 
     try:
         sent_ids: List[int] = []
@@ -497,13 +544,17 @@ async def deliver_video(
         if not sent_ids:
             return False, "Could not send: message(s) not found in the channel."
 
-        # Track every sent message so auto-delete removes the full album.
+        # Track every sent message so auto-delete removes the full
+        # album, and so the same media is rate-limited for this user
+        # until those messages are deleted from the chat.
         for sent_id in sent_ids:
             await db.add_videochat(
                 user_id=user_id,
                 chat_id=chat_id,
                 message_id=sent_id,
                 unique_id=unique_id,
+                source_channel_id=channel_id,
+                source_message_ids=message_ids,
             )
         kind = "Album" if is_album else "Video"
         return True, f"{kind} sent successfully ({len(sent_ids)} message(s))."
@@ -516,6 +567,33 @@ async def deliver_video(
     except Exception as e:
         logger.exception("Unexpected error delivering %s", unique_id)
         return False, f"Unexpected error: {e}"
+
+
+# One lock per (user, media): a double tap, a repeated link open, or
+# two Verify clicks at the same moment queue up instead of both
+# passing the pending check and sending the same media twice. The
+# second one then sees the pending videochat row and is rate-limited.
+_delivery_locks: Dict[Tuple[int, str], asyncio.Lock] = {}
+_delivery_lock_refs: Dict[Tuple[int, str], int] = {}
+
+
+async def deliver_video(
+    user_id: int, chat_id: int, unique_id: str
+) -> Tuple[bool, str]:
+    key = (int(user_id), str(unique_id))
+    lock = _delivery_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _delivery_locks[key] = lock
+    _delivery_lock_refs[key] = _delivery_lock_refs.get(key, 0) + 1
+    try:
+        async with lock:
+            return await _deliver_video_locked(user_id, chat_id, unique_id)
+    finally:
+        _delivery_lock_refs[key] -= 1
+        if _delivery_lock_refs[key] <= 0:
+            _delivery_lock_refs.pop(key, None)
+            _delivery_locks.pop(key, None)
 
 
 async def notify_admins_new_user(
@@ -985,81 +1063,401 @@ async def cb_verify(callback: CallbackQuery) -> None:
 
 
 # ---------- Auto-delete cron ----------
+# How deletion really works, and what each result means:
+# - deleted: media removed from the user chat. Batch delete also
+#   counts messages the user had already deleted themselves, because
+#   Telegram silently skips missing ones in deleteMessages - either
+#   way the media is gone from the chat, which is the goal.
+# - already_gone: Telegram said "message to delete not found"
+#   (user deleted it / cleared the chat first). Goal achieved.
+# - blocked: user blocked the bot or deleted their account. Telegram
+#   will not let the bot delete anything in that chat, ever. The
+#   user is removed from the DB (same rule as broadcast).
+# - cannot_delete_too_old: Telegram only lets a bot delete messages
+#   sent less than 48 hours ago. Older media can never be deleted
+#   by the bot, so the queue row is dropped instead of retrying.
+# - retry_scheduled: temporary failure (network, Telegram server,
+#   flood limit). The row STAYS in videochat with a backoff time
+#   and is retried on later runs. It is only dropped after 6 tries
+#   or when the 48-hour limit is about to pass (gave_up).
+#
+# For many users: rows are grouped by chat and deleted with
+# deleteMessages (up to 100 messages per API call), chats run in
+# parallel (8 at a time), and each run drains batches of 1000 rows
+# for up to ~25 seconds. A built-in loop runs this every
+# AUTO_DELETE_INTERVAL_SECONDS (default 60), so deletion does not
+# depend on an external cron; /api/cron still works as a backup /
+# wake-up ping, and overlapping runs are skipped, never doubled.
+
+_cleanup_lock = asyncio.Lock()
+_cleanup_task: Optional[asyncio.Task] = None
+
+_DELETE_BACKOFF_MINUTES = (1, 5, 15, 30, 60, 120)
+_DELETE_MAX_ATTEMPTS = 6
+_DELETE_AGE_LIMIT = timedelta(hours=48)
+
+
+def _doc_time(doc: Dict[str, Any]) -> Optional[datetime]:
+    ts = doc.get("timestamp")
+    if isinstance(ts, str):
+        try:
+            ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(ts, datetime):
+        return None
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts
+
+
+def _classify_delete_error(error: Exception) -> str:
+    text = str(error).lower()
+    if "message to delete not found" in text or "message not found" in text:
+        return "already_gone"
+    if "can't be deleted" in text or "cannot be deleted" in text:
+        return "cannot_delete"
+    if isinstance(error, TelegramForbiddenError) or _is_unreachable(error):
+        return "blocked"
+    if "bot was kicked" in text or "bot is not a member" in text:
+        return "blocked"
+    return "retry"
+
+
+async def _schedule_delete_retry(
+    doc: Dict[str, Any],
+    counters: Dict[str, int],
+    error: Exception,
+    now: datetime,
+) -> bool:
+    """Keep the row for a later retry. True = drop the row instead."""
+    attempts = int(doc.get("attempts") or 0) + 1
+    backoff = _DELETE_BACKOFF_MINUTES[
+        min(attempts - 1, len(_DELETE_BACKOFF_MINUTES) - 1)
+    ]
+    next_retry = now + timedelta(minutes=backoff)
+    sent_at = _doc_time(doc)
+    if attempts >= _DELETE_MAX_ATTEMPTS or (
+        sent_at and next_retry >= sent_at + _DELETE_AGE_LIMIT
+    ):
+        counters["gave_up"] += 1
+        logger.warning(
+            "Auto-delete gave up chat=%s msg=%s after %s tries: %s",
+            doc.get("chat_id"),
+            doc.get("message_id"),
+            attempts,
+            error,
+        )
+        return True
+    await db.mark_videochat_retry(doc["_id"], attempts, next_retry, str(error))
+    counters["retry_scheduled"] += 1
+    return False
+
+
+async def _process_delete_chat(
+    chat_id: int,
+    docs: List[Dict[str, Any]],
+    counters: Dict[str, int],
+    notify_chats: Dict[int, int],
+    blocked_chats: set,
+    now: datetime,
+) -> None:
+    drop_ids: List[Any] = []
+    pending: List[Dict[str, Any]] = []
+    for doc in docs:
+        try:
+            msg_id = int(doc.get("message_id"))
+        except (TypeError, ValueError):
+            msg_id = 0
+        if msg_id <= 0:
+            counters["invalid_records"] += 1
+            drop_ids.append(doc["_id"])
+            continue
+        sent_at = _doc_time(doc)
+        if sent_at and now - sent_at >= _DELETE_AGE_LIMIT:
+            counters["cannot_delete_too_old"] += 1
+            drop_ids.append(doc["_id"])
+            continue
+        doc["_msg_id"] = msg_id
+        pending.append(doc)
+
+    chat_blocked = False
+    removed_users: set = set()
+
+    async def handle_blocked(doc: Dict[str, Any]) -> None:
+        nonlocal chat_blocked
+        chat_blocked = True
+        blocked_chats.add(chat_id)
+        counters["blocked_messages"] += 1
+        drop_ids.append(doc["_id"])
+        uid = doc.get("user_id")
+        if uid and int(uid) not in removed_users:
+            removed_users.add(int(uid))
+            try:
+                if await db.delete_user(int(uid)):
+                    counters["blocked_users_removed"] += 1
+            except Exception:
+                logger.exception("Could not remove blocked user %s", uid)
+
+    for start in range(0, len(pending), 100):
+        chunk = pending[start : start + 100]
+        if chat_blocked:
+            for doc in chunk:
+                counters["blocked_messages"] += 1
+                drop_ids.append(doc["_id"])
+            continue
+        # Fast path: one API call deletes up to 100 messages.
+        batch_error: Optional[Exception] = None
+        for attempt in range(2):
+            try:
+                await bot.delete_messages(
+                    chat_id=chat_id,
+                    message_ids=[d["_msg_id"] for d in chunk],
+                )
+                batch_error = None
+                break
+            except TelegramRetryAfter as e:
+                if attempt == 0 and e.retry_after <= 10:
+                    await asyncio.sleep(float(e.retry_after) + 1)
+                    continue
+                batch_error = e
+                break
+            except Exception as e:
+                batch_error = e
+                break
+        if batch_error is None:
+            counters["deleted"] += len(chunk)
+            for doc in chunk:
+                drop_ids.append(doc["_id"])
+                if doc.get("user_id"):
+                    notify_chats[int(doc["user_id"])] = chat_id
+            continue
+        if isinstance(batch_error, TelegramRetryAfter):
+            # Flood limit: keep every row, retry after the wait.
+            for doc in chunk:
+                if await _schedule_delete_retry(
+                    doc, counters, batch_error, now
+                ):
+                    drop_ids.append(doc["_id"])
+            continue
+        # Slow path: delete one by one so each failure is classified
+        # exactly (already gone / blocked / too old / retry).
+        for doc in chunk:
+            if chat_blocked:
+                counters["blocked_messages"] += 1
+                drop_ids.append(doc["_id"])
+                continue
+            error: Optional[Exception] = None
+            for attempt in range(2):
+                try:
+                    await bot.delete_message(
+                        chat_id=chat_id, message_id=doc["_msg_id"]
+                    )
+                    error = None
+                    break
+                except TelegramRetryAfter as e:
+                    if attempt == 0 and e.retry_after <= 10:
+                        await asyncio.sleep(float(e.retry_after) + 1)
+                        continue
+                    error = e
+                    break
+                except Exception as e:
+                    error = e
+                    break
+            if error is None:
+                counters["deleted"] += 1
+                drop_ids.append(doc["_id"])
+                if doc.get("user_id"):
+                    notify_chats[int(doc["user_id"])] = chat_id
+                continue
+            kind = _classify_delete_error(error)
+            if kind == "already_gone":
+                counters["already_gone"] += 1
+                drop_ids.append(doc["_id"])
+            elif kind == "cannot_delete":
+                counters["cannot_delete_too_old"] += 1
+                drop_ids.append(doc["_id"])
+            elif kind == "blocked":
+                await handle_blocked(doc)
+            elif await _schedule_delete_retry(doc, counters, error, now):
+                drop_ids.append(doc["_id"])
+
+    if drop_ids:
+        await db.delete_videochat_by_ids(drop_ids)
+
 
 async def run_cleanup_cron() -> Dict[str, Any]:
-    settings = await db.get_settings()
-    delay_minutes = int(settings.get("auto_delete_minutes", 30))
-    cooldown_minutes = int(settings.get("delete_alert_cooldown_minutes", 60))
-    delete_msg = settings.get("delete_msg", "Your video has been deleted.")
-    delete_kb = build_inline_keyboard(settings.get("delete_buttons", []))
+    if _cleanup_lock.locked():
+        return {
+            "ok": True,
+            "already_running": True,
+            "checked": 0,
+            "deleted": 0,
+            "failed_or_missing": 0,
+            "notifications_sent": 0,
+            "ran_at": datetime.now(timezone.utc).isoformat(),
+        }
+    async with _cleanup_lock:
+        settings = await db.get_settings()
+        delay_minutes = int(settings.get("auto_delete_minutes", 30))
+        cooldown_minutes = int(
+            settings.get("delete_alert_cooldown_minutes", 60)
+        )
+        delete_msg = settings.get("delete_msg", "Your video has been deleted.")
+        delete_kb = build_inline_keyboard(settings.get("delete_buttons", []))
 
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=delay_minutes)
-    expired_docs = await db.get_expired_videochat(cutoff, limit=500)
+        counters = {
+            "deleted": 0,
+            "already_gone": 0,
+            "blocked_messages": 0,
+            "blocked_users_removed": 0,
+            "cannot_delete_too_old": 0,
+            "retry_scheduled": 0,
+            "gave_up": 0,
+            "invalid_records": 0,
+        }
+        notify_chats: Dict[int, int] = {}
+        blocked_chats: set = set()
+        checked = 0
+        started = time.monotonic()
 
-    deleted_count = 0
-    failed_count = 0
-    notified_count = 0
-    users_with_deletions: Dict[int, int] = {}
-
-    for doc in expired_docs:
-        doc_id = doc["_id"]
-        chat_id = doc.get("chat_id")
-        msg_id = doc.get("message_id")
-        user_id = doc.get("user_id")
-
-        if chat_id and msg_id:
-            try:
-                await bot.delete_message(chat_id=chat_id, message_id=int(msg_id))
-                deleted_count += 1
-            except TelegramRetryAfter as e:
-                await asyncio.sleep(min(e.retry_after, 30))
+        # Drain the backlog in batches; the next run (built-in loop
+        # every minute, or external cron) continues where this stops.
+        while time.monotonic() - started < 25:
+            now = datetime.now(timezone.utc)
+            cutoff = now - timedelta(minutes=delay_minutes)
+            expired_docs = await db.get_expired_videochat(
+                cutoff, limit=1000, now=now
+            )
+            if not expired_docs:
+                break
+            checked += len(expired_docs)
+            by_chat: Dict[int, List[Dict[str, Any]]] = {}
+            invalid_ids: List[Any] = []
+            for doc in expired_docs:
                 try:
-                    await bot.delete_message(chat_id=chat_id, message_id=int(msg_id))
-                    deleted_count += 1
-                except Exception:
-                    failed_count += 1
-            except TelegramForbiddenError:
-                failed_count += 1
-                if user_id:
-                    await db.set_user_blocked(int(user_id), True)
-            except Exception as e:
-                logger.info(
-                    "delete_message skipped chat=%s msg=%s: %s", chat_id, msg_id, e
-                )
-                failed_count += 1
+                    chat_id = int(doc.get("chat_id"))
+                except (TypeError, ValueError):
+                    chat_id = 0
+                if chat_id == 0:
+                    counters["invalid_records"] += 1
+                    invalid_ids.append(doc["_id"])
+                else:
+                    by_chat.setdefault(chat_id, []).append(doc)
+            if invalid_ids:
+                await db.delete_videochat_by_ids(invalid_ids)
 
-        await db.delete_videochat_by_id(doc_id)
-        if user_id and chat_id:
-            users_with_deletions[int(user_id)] = int(chat_id)
+            semaphore = asyncio.Semaphore(8)
 
-    if delete_msg:
-        for uid, chat_id in users_with_deletions.items():
-            try:
-                if not await db.can_send_delete_alert(uid, cooldown_minutes):
-                    continue
-                await bot.send_message(
-                    chat_id=chat_id,
-                    text=delete_msg,
-                    reply_markup=delete_kb,
-                    disable_web_page_preview=True,
-                )
-                await db.mark_delete_alert_sent(uid)
-                notified_count += 1
-            except TelegramForbiddenError:
-                await db.set_user_blocked(uid, True)
-            except Exception as e:
-                logger.warning("Failed delete_msg to chat=%s: %s", chat_id, e)
+            async def process(chat_id: int, docs: List[Dict[str, Any]]) -> None:
+                async with semaphore:
+                    await _process_delete_chat(
+                        chat_id, docs, counters, notify_chats,
+                        blocked_chats, now,
+                    )
 
-    return {
-        "ok": True,
-        "checked": len(expired_docs),
-        "deleted": deleted_count,
-        "failed_or_missing": failed_count,
-        "notifications_sent": notified_count,
-        "auto_delete_minutes": delay_minutes,
-        "delete_alert_cooldown_minutes": cooldown_minutes,
-        "ran_at": datetime.now(timezone.utc).isoformat(),
-    }
+            results = await asyncio.gather(
+                *(process(cid, docs) for cid, docs in by_chat.items()),
+                return_exceptions=True,
+            )
+            for result in results:
+                if isinstance(result, Exception):
+                    logger.exception(
+                        "Auto-delete chat processing failed: %s", result
+                    )
+            if len(expired_docs) < 1000:
+                break
+
+        # Notify only users whose media was actually deleted in this
+        # run (not failed/blocked ones), at most once per cooldown.
+        notified_count = 0
+        if delete_msg and notify_chats:
+            notify_semaphore = asyncio.Semaphore(8)
+
+            async def notify(uid: int, chat_id: int) -> None:
+                nonlocal notified_count
+                if chat_id in blocked_chats:
+                    return
+                async with notify_semaphore:
+                    try:
+                        if not await db.can_send_delete_alert(
+                            uid, cooldown_minutes
+                        ):
+                            return
+                        await bot.send_message(
+                            chat_id=chat_id,
+                            text=delete_msg,
+                            reply_markup=delete_kb,
+                            disable_web_page_preview=True,
+                        )
+                        await db.mark_delete_alert_sent(uid)
+                        notified_count += 1
+                    except TelegramForbiddenError:
+                        try:
+                            if await db.delete_user(uid):
+                                counters["blocked_users_removed"] += 1
+                        except Exception:
+                            logger.exception(
+                                "Could not remove blocked user %s", uid
+                            )
+                    except Exception as e:
+                        logger.warning(
+                            "Failed delete_msg to chat=%s: %s", chat_id, e
+                        )
+
+            await asyncio.gather(
+                *(notify(uid, cid) for uid, cid in notify_chats.items()),
+                return_exceptions=True,
+            )
+
+        now = datetime.now(timezone.utc)
+        remaining = await db.count_expired_videochat(
+            now - timedelta(minutes=delay_minutes), now=now
+        )
+        failed_or_missing = (
+            counters["already_gone"]
+            + counters["blocked_messages"]
+            + counters["cannot_delete_too_old"]
+            + counters["retry_scheduled"]
+            + counters["gave_up"]
+            + counters["invalid_records"]
+        )
+        result = {
+            "ok": True,
+            "checked": checked,
+            "deleted": counters["deleted"],
+            "already_gone": counters["already_gone"],
+            "blocked_messages": counters["blocked_messages"],
+            "blocked_users_removed": counters["blocked_users_removed"],
+            "cannot_delete_too_old": counters["cannot_delete_too_old"],
+            "retry_scheduled": counters["retry_scheduled"],
+            "gave_up": counters["gave_up"],
+            "invalid_records": counters["invalid_records"],
+            # Kept for old dashboards: everything not deleted by us.
+            # Most of it is already_gone (user deleted it first),
+            # which is fine - the media is not in the chat anymore.
+            "failed_or_missing": failed_or_missing,
+            "notifications_sent": notified_count,
+            "remaining_expired": remaining,
+            "auto_delete_minutes": delay_minutes,
+            "delete_alert_cooldown_minutes": cooldown_minutes,
+            "ran_at": now.isoformat(),
+        }
+        if checked:
+            logger.info("Auto-delete run: %s", result)
+        return result
+
+
+async def _cleanup_loop() -> None:
+    """Built-in auto-delete loop, so no external cron is required."""
+    while True:
+        try:
+            await run_cleanup_cron()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Auto-delete loop run failed")
+        await asyncio.sleep(AUTO_DELETE_INTERVAL_SECONDS)
 
 
 # ---------- Web server (health, cron, admin panel) ----------
@@ -1265,7 +1663,16 @@ async def api_admin_run_cron(request: web.Request) -> web.Response:
 
 
 async def on_startup(app: web.Application) -> None:
+    global _cleanup_task
     await db.init_indexes()
+    if AUTO_DELETE_INTERVAL_SECONDS > 0 and (
+        _cleanup_task is None or _cleanup_task.done()
+    ):
+        _cleanup_task = asyncio.create_task(_cleanup_loop())
+        logger.info(
+            "Built-in auto-delete loop every %ss",
+            AUTO_DELETE_INTERVAL_SECONDS,
+        )
     webhook_url = f"{BASE_URL}{WEBHOOK_PATH}"
     if webhook_url.startswith("https://"):
         await bot.set_webhook(
@@ -1285,7 +1692,10 @@ async def on_startup(app: web.Application) -> None:
 
 
 async def on_shutdown(app: web.Application) -> None:
-    global _pyrogram_client
+    global _pyrogram_client, _cleanup_task
+    if _cleanup_task is not None and not _cleanup_task.done():
+        _cleanup_task.cancel()
+        _cleanup_task = None
     if _pyrogram_client is not None:
         try:
             await _pyrogram_client.stop()

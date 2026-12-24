@@ -243,9 +243,12 @@
         <button class="btn-sm" onclick="runCronNow(this)">▶ Run once now</button>
       </div>
       <p class="hint" style="margin-top:10px;">
-        Hit this URL every 1–5 minutes via cron-job.org or your host scheduler.
-        Expired videos/albums are deleted from Telegram and removed from
-        <code>videochat</code>. Each user gets at most <b>1</b> after-delete
+        Auto-delete now runs <b>inside the bot every 60 seconds</b> — no
+        external cron needed. Keep hitting this URL every 1–5 minutes only
+        as a wake-up backup if your host sleeps. Expired videos/albums are
+        batch-deleted from user chats; temporary failures stay in
+        <code>videochat</code> and retry automatically, blocked users are
+        removed from DB. Each user gets at most <b>1</b> after-delete
         notification per cooldown window (default 60 min).
       </p>
     </div>
@@ -462,7 +465,7 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>ID</th><th>User ID</th><th>Chat ID</th><th>Msg ID</th><th>Unique ID</th><th>Sent At (UTC)</th></tr></thead>
+          <thead><tr><th>ID</th><th>User ID</th><th>Chat ID</th><th>Msg ID</th><th>Unique ID</th><th>Sent At (UTC)</th><th>Delete Tries</th><th>Last Error / Retry At</th></tr></thead>
           <tbody id="videochatTable"></tbody>
         </table>
       </div>
@@ -867,8 +870,10 @@ async function loadVideochat(){
     '<td>' + esc(v.id) + '</td><td>' + esc(v.user_id) + '</td>' +
     '<td>' + esc(v.chat_id) + '</td><td>' + esc(v.message_id) + '</td>' +
     '<td><code>' + esc(v.unique_id) + '</code></td>' +
-    '<td>' + esc(fmtTime(v.timestamp)) + '</td></tr>'
-  ).join("") : '<tr><td colspan="6" class="empty">Queue empty — nothing waiting for auto-delete. 🎉</td></tr>';
+    '<td>' + esc(fmtTime(v.timestamp)) + '</td>' +
+    '<td>' + esc(v.attempts || 0) + '</td>' +
+    '<td>' + esc(v.last_error ? (v.last_error + (v.next_retry_at ? ' · retry ' + fmtTime(v.next_retry_at) : '')) : '—') + '</td></tr>'
+  ).join("") : '<tr><td colspan="8" class="empty">Queue empty — nothing waiting for auto-delete. 🎉</td></tr>';
 }
 function toggleQueueAutoRefresh(){
   clearInterval(queueTimer);
@@ -884,7 +889,10 @@ async function runCronNow(btn){
   if(btn){ btn.disabled = true; }
   try{
     const res = await api("/api/admin/cron/run", {method:"POST"});
-    toast("Cron done: " + res.deleted + " deleted, " + res.notifications_sent + " alerted");
+    toast(res.already_running ? "Auto-delete already running" :
+      "Done: " + res.deleted + " deleted, " + (res.already_gone||0) + " already gone, " +
+      (res.blocked_users_removed||0) + " blocked removed, " + (res.retry_scheduled||0) +
+      " retry later, " + (res.remaining_expired||0) + " remaining");
     if(currentTab === "dashboard") loadStats();
     if(currentTab === "videochat") loadVideochat();
   }catch(e){ toast(e.message, true); }
